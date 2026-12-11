@@ -51,7 +51,7 @@ jobs:
           "$BT/zipalign" -c -P 16 -v 4 "$APK" > delivery/alignment.txt
           "$BT/aapt2" dump badging "$APK" | tee delivery/package.txt
           grep -F "package: name='com.stockanalyser.privateapp' versionCode='25'" delivery/package.txt
-          grep -F "sdkVersion:'26'" delivery/package.txt
+          grep -Ex "minSdkVersion:'26'|sdkVersion:'26'" delivery/package.txt
           grep -F "targetSdkVersion:'35'" delivery/package.txt
           (cd delivery && sha256sum Stock_Analyser_R25_Debug.apk > SHA256SUMS.txt)
       - name: Upload verified APK
