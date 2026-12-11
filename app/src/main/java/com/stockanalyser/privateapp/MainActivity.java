@@ -23,7 +23,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Locale;
 
-/** R30: local UI, official login and passive daily capture. No native bridge or credential export. */
+/** R32: local UI, official login and passive daily capture. No native bridge or credential export. */
 public final class MainActivity extends Activity {
     private static final String LOCAL="file:///android_asset/home.html", SIGNIN="https://www.tradingview.com/accounts/signin/", ACCOUNT_HOME="https://www.tradingview.com/";
     private static final int EXPORT=307;
@@ -35,7 +35,7 @@ public final class MainActivity extends Activity {
     private Button back,export;
     private String selected="",chartUrl="",probe="",phase="idle",exportJson="";
     private JSONObject registry;
-    private long deadline,navEpoch,generation,phaseStarted,probeStarted; private int probes; private boolean triedLogin,sessionVerified; private String lastAuth="not_checked";
+    private long deadline,navEpoch,generation,phaseStarted,probeStarted; private int probes; private boolean triedLogin,sessionVerified; private int externalLoginBlocks; private boolean recoveringLogin; private Button accountHelp; private String lastAuth="not_checked";
     private boolean loaded,probing,foreground,observerSupported;
     private final Runnable poll=this::tick;
 
@@ -63,13 +63,15 @@ public final class MainActivity extends Activity {
         resultScroll=new ScrollView(this);report=text("",14);report.setTextIsSelectable(true);resultScroll.addView(report);work.addView(resultScroll,new LinearLayout.LayoutParams(-1,0,1));resultScroll.setVisibility(View.GONE);
         export=new Button(this);export.setText("Export captured daily data (JSON)");export.setVisibility(View.GONE);work.addView(export);
         export.setOnClickListener(v->{if(exportJson.isEmpty())return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,selected+"_1D_capture.json");startActivityForResult(i,EXPORT);});
+        accountHelp=new Button(this);accountHelp.setText("How to enable TradingView email login");accountHelp.setVisibility(View.GONE);work.addView(accountHelp);
+        accountHelp.setOnClickListener(v->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.tradingview.com/support/solutions/43000599943-i-want-to-log-in-with-my-email-username-and-password-how-can-i-do-that/")));}catch(Exception e){Toast.makeText(this,"Open TradingView Help in your browser",Toast.LENGTH_LONG).show();}});
         back=new Button(this);back.setText("Cancel / back to stocks");work.addView(back);back.setOnClickListener(v->returnHome());
         observerSupported=WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
         if(observerSupported){try{WebViewCompat.addDocumentStartJavaScript(provider,script,new java.util.HashSet<>(java.util.Arrays.asList("https://www.tradingview.com","https://tradingview.com")));}catch(Exception e){observerSupported=false;}}
         provider.setWebViewClient(new WebViewClient(){
             @Override public void onPageCommitVisible(WebView v,String url){if(active()&&allowed(url)){loaded=true;tick();}}
-            @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){if(!r.isForMainFrame())return false;if(allowed(r.getUrl().toString()))return false;if(active())fail("Unsupported external sign-in or redirect. Use the official provider's supported sign-in method.");return true;}
-            @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap icon){navEpoch++;loaded=false;probing=false;if(active()&&!allowed(url))fail("Unexpected provider origin");}
+            @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){if(!r.isForMainFrame())return false;if(allowed(r.getUrl().toString()))return false;if(phase.equals("login"))recoverExternalLogin();else if(active())fail("External navigation blocked outside the login phase.");return true;}
+            @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap icon){navEpoch++;loaded=false;probing=false;if(active()&&!allowed(url)){v.stopLoading();if(phase.equals("login"))recoverExternalLogin();else fail("Unexpected provider origin");}}
             @Override public void onPageFinished(WebView v,String url){if(active()&&allowed(url)&&v.getUrl()!=null&&allowed(v.getUrl())){loaded=true;tick();}}
             @Override public void onReceivedSslError(WebView v,SslErrorHandler h,SslError e){h.cancel();if(active())fail("TLS validation failed; certificate not bypassed.");}
             @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(active()&&r.isForMainFrame())fail("Provider unavailable or connection failed.");}
@@ -83,7 +85,7 @@ public final class MainActivity extends Activity {
     private void configure(WebView w,boolean local){WebSettings s=w.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(!local);s.setAllowContentAccess(false);s.setAllowFileAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setJavaScriptCanOpenWindowsAutomatically(false);s.setSupportMultipleWindows(false);s.setSafeBrowsingEnabled(true);}
     private void begin(String sym){
         chartUrl=registry.optString(sym,"");if(!allowed(chartUrl)||!("EGX:"+sym).equals(Uri.parse(chartUrl).getQueryParameter("symbol")))return;
-        selected=sym;generation++;navEpoch++;loaded=false;probing=false;phase="checking";exportJson="";triedLogin=false;sessionVerified=false;probes=0;lastAuth="not_checked";phaseStarted=SystemClock.elapsedRealtime();
+        selected=sym;generation++;navEpoch++;loaded=false;probing=false;phase="checking";exportJson="";triedLogin=false;sessionVerified=false;externalLoginBlocks=0;recoveringLogin=false;accountHelp.setVisibility(View.GONE);probes=0;lastAuth="not_checked";phaseStarted=SystemClock.elapsedRealtime();
         home.setVisibility(View.GONE);work.setVisibility(View.VISIBLE);provider.setVisibility(View.VISIBLE);resultScroll.setVisibility(View.GONE);export.setVisibility(View.GONE);
         back.setText("Cancel / back to stocks");status.setText("Checking saved session · EGX:"+sym);
         detail.setText("The app reuses its own saved TradingView session first. No Chrome cookies or passwords are copied.");
@@ -91,14 +93,29 @@ public final class MainActivity extends Activity {
         deadline=SystemClock.elapsedRealtime()+25000;provider.loadUrl(ACCOUNT_HOME);schedule();
     }
     private void schedule(){clock.removeCallbacks(poll);if(foreground&&active())clock.postDelayed(poll,1200);}
+    private void recoverExternalLogin(){
+        if(!phase.equals("login")||recoveringLogin)return;
+        recoveringLogin=true;externalLoginBlocks++;navEpoch++;probing=false;loaded=false;
+        provider.stopLoading();accountHelp.setVisibility(View.VISIBLE);
+        detail.setText("External sign-in blocked safely. Choose Email on the official TradingView page. Google login is not supported inside this browser. Your stock selection is preserved.");
+        final long request=generation;
+        clock.post(()->{
+            recoveringLogin=false;
+            if(request!=generation||!phase.equals("login"))return;
+            if(externalLoginBlocks>3){fail("Repeated external sign-in redirects. Enable TradingView email/password sign-in in your normal browser, then retry.");return;}
+            deadline=SystemClock.elapsedRealtime()+300000;
+            provider.loadUrl(SIGNIN);schedule();
+        });
+    }
     private void openLogin(){
         triedLogin=true;phase="login";phaseStarted=SystemClock.elapsedRealtime();deadline=phaseStarted+300000;loaded=false;probing=false;navEpoch++;
         status.setText("TradingView sign-in · EGX:"+selected);
-        detail.setText("Saved session could not be confirmed. Official login opens automatically; sign in if requested. The app checks for successful authentication.");
+        accountHelp.setVisibility(View.VISIBLE);
+        detail.setText("Choose Email on the official TradingView login page. Google/social sign-in is not supported in this embedded browser. Successful sign-in resumes your stock automatically.");
         provider.loadUrl(SIGNIN);
     }
     private void openChart(){
-        sessionVerified=true;CookieManager.getInstance().flush();phase="rechecking";phaseStarted=SystemClock.elapsedRealtime();deadline=phaseStarted+60000;
+        sessionVerified=true;accountHelp.setVisibility(View.GONE);CookieManager.getInstance().flush();phase="rechecking";phaseStarted=SystemClock.elapsedRealtime();deadline=phaseStarted+60000;
         loaded=false;probing=false;navEpoch++;status.setText("Session verified · opening EGX:"+selected);detail.setText("Opening the selected chart. No second login required.");
         provider.loadUrl(chartUrl);
     }
@@ -109,7 +126,7 @@ public final class MainActivity extends Activity {
             if(phase.equals("checking")&&!triedLogin){openLogin();schedule();return;}
             fail(phase.equals("capture")?"Daily capture timed out. No fresh verified daily series accepted.":"Phase "+phase+" timed out. Last auth result: "+lastAuth+" · Checks: "+probes);return;
         }
-        if(!allowed(provider.getUrl())){schedule();return;}
+        if(recoveringLogin||!allowed(provider.getUrl())){schedule();return;}
         if(probing){if(now-probeStarted<6000){schedule();return;}probing=false;navEpoch++;}
         long g=generation,e=navEpoch;String url=provider.getUrl();probing=true;probeStarted=now;
         String expression=phase.equals("capture")||phase.equals("rechecking")?"(function(){const a="+probe+";return {auth:a,ready:document.readyState,observer:typeof window.__staDailyTick==='function',capture:"+(phase.equals("capture")?"(a==='access_review_required'||a==='login_required'?null:typeof window.__staDailyTick==='function'?window.__staDailyTick():null)":"null")+"};})()":probe;
@@ -139,7 +156,7 @@ public final class MainActivity extends Activity {
                 if(a.equals("access_review_required")){fail("Provider access review required. No data accepted.");return;}
                 if(a.equals("verified")){openChart();schedule();return;}
                 if(phase.equals("checking")&&a.equals("login_required")){openLogin();schedule();return;}
-                detail.setText((phase.equals("login")?"Complete official provider sign-in if requested.":"Checking session on provider home page.")+"\nAuthentication: "+a+" · Checks: "+probes+" · Elapsed: "+((SystemClock.elapsedRealtime()-phaseStarted)/1000)+"s");
+                detail.setText((phase.equals("login")?(externalLoginBlocks>0?"External sign-in blocked. Choose Email; your selected stock is preserved.":"Choose Email on TradingView. Google/social sign-in needs a separate browser."):"Checking session on provider home page.")+"\nAuthentication: "+a+" · Checks: "+probes+" · Elapsed: "+((SystemClock.elapsedRealtime()-phaseStarted)/1000)+"s");
             }
             schedule();
         });schedule();
@@ -177,8 +194,8 @@ public final class MainActivity extends Activity {
         exportJson=x.toString(2);phase="complete";generation++;provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);
         status.setText("Daily data captured · EGX:"+selected);detail.setText(total+" bars across "+groups.length()+" series · structured_partial\nObserved prices only; completeness and bar closure are not verified.");report.setText(out.toString());resultScroll.setVisibility(View.VISIBLE);export.setVisibility(View.VISIBLE);back.setText("Back to stocks");CookieManager.getInstance().flush();
     }
-    private void fail(String msg){phase="blocked";generation++;clock.removeCallbacks(poll);provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);status.setText("Acquisition not verified");detail.setText(msg+"\n"+detail.getText());exportJson="";export.setVisibility(View.GONE);back.setText("Back to stocks");}
-    private void returnHome(){phase="idle";generation++;navEpoch++;clock.removeCallbacks(poll);provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);CookieManager.getInstance().flush();work.setVisibility(View.GONE);home.setVisibility(View.VISIBLE);}
+    private void fail(String msg){phase="blocked";generation++;recoveringLogin=false;clock.removeCallbacks(poll);provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);status.setText("Acquisition not verified");detail.setText(msg+"\n"+detail.getText());exportJson="";export.setVisibility(View.GONE);back.setText("Back to stocks");}
+    private void returnHome(){phase="idle";generation++;recoveringLogin=false;accountHelp.setVisibility(View.GONE);navEpoch++;clock.removeCallbacks(poll);provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);CookieManager.getInstance().flush();work.setVisibility(View.GONE);home.setVisibility(View.VISIBLE);}
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==EXPORT&&result==RESULT_OK&&data!=null&&data.getData()!=null&&!exportJson.isEmpty()){try(OutputStream o=getContentResolver().openOutputStream(data.getData())){if(o==null)throw new Exception("No output");o.write(exportJson.getBytes(StandardCharsets.UTF_8));Toast.makeText(this,"Captured series exported",Toast.LENGTH_SHORT).show();}catch(Exception e){Toast.makeText(this,"Export failed",Toast.LENGTH_LONG).show();}}}
     @Override protected void onResume(){super.onResume();foreground=true;schedule();}
     @Override protected void onPause(){foreground=false;clock.removeCallbacks(poll);CookieManager.getInstance().flush();super.onPause();}

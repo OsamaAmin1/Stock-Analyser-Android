@@ -1,7 +1,10 @@
-# Stock Analyser R30 — Android trading acquisition test
+# Stock Analyser R32 — Android trading acquisition test
 
 Stock selection → existing app WebView session check → automatic official login if required → automatic return to selected stock → observed daily interval transition → fresh selected-symbol chart response → daily series UI and JSON export. 103 approved EGX registry records; Osama Amin™. No Windows host needed for this test.
 
 The mobile adapter passively observes only allowed chart messages from ordinary provider WebSocket traffic in the selected top-level chart page. It never sends protocol requests, captures account credentials, bypasses access controls, or uploads captured data. It requires a current Android System WebView with document-start support. Worker-hosted sockets, external identity-provider redirects, inaccessible interval controls or cache-only updates may fail. The native adapter is a candidate and must be tested on an actual device with an authorized provider session. Structured partial does not prove completeness or last-bar closure; no financial acquisition or mathematical assessment in this gate. The user must have permission for acquisition under the provider's terms.
 
 Install the verified debug APK from Actions; if a previous debug build has a different signing certificate, uninstall it first (local session will be lost). Select ADIB, then Start Analysis. Sign in only if requested. Capture success shows real bars and an export button. A failure shows a bounded reason and does not use fixtures. Test repeated requests and session persistence. Do not upload account/session details or credentials. The original desktop/analysis locks remain unchanged.
+
+## R32 sign-in recovery
+The official provider Email login is supported as the candidate in-app route. Google and other cross-origin sign-in cannot be completed in the embedded browser. The app blocks external navigation, preserves the selected symbol and returns to the official login page (bounded retries). The account help button opens only the official TradingView support article in the device browser. No browser cookies are imported. Email authentication and live capture remain device qualification gates.
