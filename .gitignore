@@ -1,0 +1,9 @@
+.gradle/
+**/build/
+build-policy-tests/
+local.properties
+*.jks
+*.keystore
+*.apk
+delivery/
+build-log.txt
