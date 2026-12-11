@@ -22,7 +22,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Locale;
-import java.util.Set;
 
 /** R30: local UI, official login and passive daily capture. No native bridge or credential export. */
 public final class MainActivity extends Activity {
@@ -66,7 +65,7 @@ public final class MainActivity extends Activity {
         export.setOnClickListener(v->{if(exportJson.isEmpty())return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,selected+"_1D_capture.json");startActivityForResult(i,EXPORT);});
         back=new Button(this);back.setText("Cancel / back to stocks");work.addView(back);back.setOnClickListener(v->returnHome());
         observerSupported=WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
-        if(observerSupported){try{WebViewCompat.addDocumentStartJavaScript(provider,script,Set.of("https://www.tradingview.com","https://tradingview.com"));}catch(Exception e){observerSupported=false;}}
+        if(observerSupported){try{WebViewCompat.addDocumentStartJavaScript(provider,script,new java.util.HashSet<>(java.util.Arrays.asList("https://www.tradingview.com","https://tradingview.com")));}catch(Exception e){observerSupported=false;}}
         provider.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){if(!r.isForMainFrame())return false;if(allowed(r.getUrl().toString()))return false;if(active())fail("Unsupported external sign-in or redirect. Use the official provider's supported sign-in method.");return true;}
             @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap icon){navEpoch++;loaded=false;probing=false;if(active()&&!allowed(url))fail("Unexpected provider origin");}
