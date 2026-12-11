@@ -68,13 +68,13 @@ else (function installObserver(makeCollector){
   let phase="initial",last="",stable=0,sequence=[];
   const visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility==="visible"&&!e.closest("[hidden],[aria-hidden=true]");
   const enabled=e=>visible(e)&&!e.disabled&&e.getAttribute("aria-disabled")!=="true";
-  const label=e=>e.getAttribute("aria-label")||e.getAttribute("data-tooltip")||e.innerText||"";
+  const labels=e=>[e.getAttribute("aria-label"),e.getAttribute("data-tooltip"),e.getAttribute("title"),e.innerText,e.getAttribute("data-value")].filter(Boolean); const label=e=>labels(e).find(s=>code(s))||"";
   const code=s=>{s=String(s).trim().toLowerCase();if(["d","1d","1 day"].includes(s))return "1D";if(["w","1w","1 week"].includes(s))return "1W";return /^\d+\s+(seconds?|minutes?|hours?|days?|weeks?|months?)$/.test(s)?s:""};
   function tick(){
     const snap=collector.snapshot(),base={phase,framesSeen:snap.framesSeen,freshRequests:snap.freshRequests,intervalSequence:sequence};
     if(snap.overflow)return {...base,status:"capture_limit_reached"};
-    const buttons=[...document.querySelectorAll("button[aria-haspopup=menu]")].filter(e=>enabled(e)&&code(label(e)));
-    if(buttons.length!==1)return {...base,status:"interval_control_missing_or_ambiguous"};
+    const buttons=[...document.querySelectorAll("button[aria-haspopup=menu],button[data-name=header-toolbar-intervals], [data-name=header-toolbar-intervals] button, button[data-name=interval-dialog-button]")].filter(e=>enabled(e)&&code(label(e)));
+    if(buttons.length!==1)return {...base,status:"interval_control_missing_or_ambiguous",controlCount:buttons.length};
     const button=buttons[0],current=code(label(button));
     if(phase==="initial"){sequence=[current];phase=current==="1D"?"choose_week":"choose_day"}
     if(phase==="choose_week"||phase==="choose_day"){

@@ -25,7 +25,7 @@ import java.util.Locale;
 
 /** R30: local UI, official login and passive daily capture. No native bridge or credential export. */
 public final class MainActivity extends Activity {
-    private static final String LOCAL="file:///android_asset/home.html", SIGNIN="https://www.tradingview.com/accounts/signin/";
+    private static final String LOCAL="file:///android_asset/home.html", SIGNIN="https://www.tradingview.com/accounts/signin/", ACCOUNT_HOME="https://www.tradingview.com/";
     private static final int EXPORT=307;
     private final Handler clock=new Handler(Looper.getMainLooper());
     private WebView home,provider;
@@ -35,7 +35,7 @@ public final class MainActivity extends Activity {
     private Button back,export;
     private String selected="",chartUrl="",probe="",phase="idle",exportJson="";
     private JSONObject registry;
-    private long deadline,navEpoch,generation;
+    private long deadline,navEpoch,generation,phaseStarted,probeStarted; private int probes; private boolean triedLogin,sessionVerified; private String lastAuth="not_checked";
     private boolean loaded,probing,foreground,observerSupported;
     private final Runnable poll=this::tick;
 
@@ -67,9 +67,10 @@ public final class MainActivity extends Activity {
         observerSupported=WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
         if(observerSupported){try{WebViewCompat.addDocumentStartJavaScript(provider,script,new java.util.HashSet<>(java.util.Arrays.asList("https://www.tradingview.com","https://tradingview.com")));}catch(Exception e){observerSupported=false;}}
         provider.setWebViewClient(new WebViewClient(){
+            @Override public void onPageCommitVisible(WebView v,String url){if(active()&&allowed(url)){loaded=true;tick();}}
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){if(!r.isForMainFrame())return false;if(allowed(r.getUrl().toString()))return false;if(active())fail("Unsupported external sign-in or redirect. Use the official provider's supported sign-in method.");return true;}
             @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap icon){navEpoch++;loaded=false;probing=false;if(active()&&!allowed(url))fail("Unexpected provider origin");}
-            @Override public void onPageFinished(WebView v,String url){if(active()&&allowed(url)&&url.equals(v.getUrl())){loaded=true;tick();}}
+            @Override public void onPageFinished(WebView v,String url){if(active()&&allowed(url)&&v.getUrl()!=null&&allowed(v.getUrl())){loaded=true;tick();}}
             @Override public void onReceivedSslError(WebView v,SslErrorHandler h,SslError e){h.cancel();if(active())fail("TLS validation failed; certificate not bypassed.");}
             @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(active()&&r.isForMainFrame())fail("Provider unavailable or connection failed.");}
             @Override public void onReceivedHttpError(WebView v,WebResourceRequest r,WebResourceResponse e){if(active()&&r.isForMainFrame())fail("Provider returned HTTP "+e.getStatusCode()+". Access restrictions are not bypassed.");}
@@ -82,31 +83,63 @@ public final class MainActivity extends Activity {
     private void configure(WebView w,boolean local){WebSettings s=w.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(!local);s.setAllowContentAccess(false);s.setAllowFileAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setJavaScriptCanOpenWindowsAutomatically(false);s.setSupportMultipleWindows(false);s.setSafeBrowsingEnabled(true);}
     private void begin(String sym){
         chartUrl=registry.optString(sym,"");if(!allowed(chartUrl)||!("EGX:"+sym).equals(Uri.parse(chartUrl).getQueryParameter("symbol")))return;
-        selected=sym;generation++;navEpoch++;loaded=false;probing=false;phase="checking";exportJson="";
+        selected=sym;generation++;navEpoch++;loaded=false;probing=false;phase="checking";exportJson="";triedLogin=false;sessionVerified=false;probes=0;lastAuth="not_checked";phaseStarted=SystemClock.elapsedRealtime();
         home.setVisibility(View.GONE);work.setVisibility(View.VISIBLE);provider.setVisibility(View.VISIBLE);resultScroll.setVisibility(View.GONE);export.setVisibility(View.GONE);
         back.setText("Cancel / back to stocks");status.setText("Checking saved session · EGX:"+sym);
         detail.setText("The app reuses its own saved TradingView session first. No Chrome cookies or passwords are copied.");
         if(!observerSupported){fail("This Android System WebView does not support document-start observation. Update it and retry.");return;}
-        deadline=SystemClock.elapsedRealtime()+60000;provider.loadUrl(chartUrl);schedule();
+        deadline=SystemClock.elapsedRealtime()+25000;provider.loadUrl(ACCOUNT_HOME);schedule();
     }
     private void schedule(){clock.removeCallbacks(poll);if(foreground&&active())clock.postDelayed(poll,1200);}
+    private void openLogin(){
+        triedLogin=true;phase="login";phaseStarted=SystemClock.elapsedRealtime();deadline=phaseStarted+300000;loaded=false;probing=false;navEpoch++;
+        status.setText("TradingView sign-in · EGX:"+selected);
+        detail.setText("Saved session could not be confirmed. Official login opens automatically; sign in if requested. The app checks for successful authentication.");
+        provider.loadUrl(SIGNIN);
+    }
+    private void openChart(){
+        sessionVerified=true;CookieManager.getInstance().flush();phase="rechecking";phaseStarted=SystemClock.elapsedRealtime();deadline=phaseStarted+60000;
+        loaded=false;probing=false;navEpoch++;status.setText("Session verified · opening EGX:"+selected);detail.setText("Opening the selected chart. No second login required.");
+        provider.loadUrl(chartUrl);
+    }
     private void tick(){
         clock.removeCallbacks(poll);if(!foreground||!active())return;
-        if(SystemClock.elapsedRealtime()>=deadline){fail(phase.equals("capture")?"Daily capture timed out. No fresh, verified daily series was accepted. See the last acquisition status.":"Authentication or chart verification timed out.");return;}
-        if(!loaded||probing||!allowed(provider.getUrl())){schedule();return;}
-        long g=generation,e=navEpoch;String url=provider.getUrl();probing=true;
-        String expression=phase.equals("capture")?"(function(){const a="+probe+";if(a!=='verified')return {status:'session_'+a};return typeof window.__staDailyTick==='function'?window.__staDailyTick():{status:'observer_unavailable'};})()":probe;
+        long now=SystemClock.elapsedRealtime();
+        if(now>=deadline){
+            if(phase.equals("checking")&&!triedLogin){openLogin();schedule();return;}
+            fail(phase.equals("capture")?"Daily capture timed out. No fresh verified daily series accepted.":"Phase "+phase+" timed out. Last auth result: "+lastAuth+" · Checks: "+probes);return;
+        }
+        if(!allowed(provider.getUrl())){schedule();return;}
+        if(probing){if(now-probeStarted<6000){schedule();return;}probing=false;navEpoch++;}
+        long g=generation,e=navEpoch;String url=provider.getUrl();probing=true;probeStarted=now;
+        String expression=phase.equals("capture")||phase.equals("rechecking")?"(function(){const a="+probe+";return {auth:a,ready:document.readyState,observer:typeof window.__staDailyTick==='function',capture:"+(phase.equals("capture")?"(a==='access_review_required'||a==='login_required'?null:typeof window.__staDailyTick==='function'?window.__staDailyTick():null)":"null")+"};})()":probe;
         provider.evaluateJavascript(expression,value->{
-            if(g!=generation||e!=navEpoch||!active()||!url.equals(provider.getUrl()))return;
+            if(g!=generation||e!=navEpoch||!active())return;
             probing=false;
-            if(phase.equals("capture"))handleCapture(value,url);
-            else if("\"access_review_required\"".equals(value))fail("Provider access review required. No data accepted.");
-            else if("\"login_required\"".equals(value)){
-                if(phase.equals("rechecking"))fail("Authentication not retained in the app's provider session.");
-                else if(!phase.equals("login")){phase="login";loaded=false;status.setText("TradingView sign-in required");detail.setText("Sign in below on the official provider page. The selected stock resumes automatically.");deadline=SystemClock.elapsedRealtime()+300000;provider.loadUrl(SIGNIN);}
-            }else if("\"verified\"".equals(value)){
-                if(phase.equals("login")){CookieManager.getInstance().flush();phase="rechecking";loaded=false;status.setText("Login detected · reopening EGX:"+selected);detail.setText("Verifying the same stock request automatically.");deadline=SystemClock.elapsedRealtime()+60000;provider.loadUrl(chartUrl);}
-                else if(chart(url)){phase="capture";CookieManager.getInstance().flush();status.setText("Acquiring daily prices · EGX:"+selected);detail.setText("Session verified. Checking interval and waiting for a fresh daily chart response.");deadline=SystemClock.elapsedRealtime()+90000;}
+            if(!url.equals(provider.getUrl())){schedule();return;}
+            probes++;
+            if(phase.equals("capture")||phase.equals("rechecking")){
+                try{
+                    JSONObject packet=new JSONObject(value);String a=packet.optString("auth","unverified");lastAuth=a;
+                    if(a.equals("access_review_required")){fail("Provider access review required. No data accepted.");return;}
+                    if(a.equals("login_required")){sessionVerified=false;if(!triedLogin){openLogin();schedule();return;}fail("Provider no longer confirms the authenticated session.");return;}
+                    if(!sessionVerified){fail("Session evidence missing.");return;}
+                    if(!chart(url)){detail.setText("Selected chart URL not confirmed. Checks: "+probes);schedule();return;}
+                    if(phase.equals("rechecking")){
+                        boolean observer=packet.optBoolean("observer");
+                        detail.setText("Session verified on provider page · chart observer: "+(observer?"ready":"waiting")+" · checks: "+probes);
+                        if(observer){phase="capture";phaseStarted=SystemClock.elapsedRealtime();deadline=phaseStarted+90000;status.setText("Acquiring daily prices · EGX:"+selected);}
+                    }else if(packet.optJSONObject("capture")!=null)handleCapture(packet.getJSONObject("capture").toString(),url);
+                    else detail.setText("Waiting for chart observer · checks: "+probes);
+                }catch(Exception ex){detail.setText("Waiting for readable chart probe · checks: "+probes);}
+            }else{
+                String a;
+                try{a=(String)new org.json.JSONTokener(value==null?"null":value).nextValue();}catch(Exception ex){a="unverified";}
+                if(a==null)a="unverified";lastAuth=a;
+                if(a.equals("access_review_required")){fail("Provider access review required. No data accepted.");return;}
+                if(a.equals("verified")){openChart();schedule();return;}
+                if(phase.equals("checking")&&a.equals("login_required")){openLogin();schedule();return;}
+                detail.setText((phase.equals("login")?"Complete official provider sign-in if requested.":"Checking session on provider home page.")+"\nAuthentication: "+a+" · Checks: "+probes+" · Elapsed: "+((SystemClock.elapsedRealtime()-phaseStarted)/1000)+"s");
             }
             schedule();
         });schedule();
