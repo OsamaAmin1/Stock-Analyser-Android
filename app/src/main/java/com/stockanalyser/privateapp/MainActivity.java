@@ -1,55 +1,155 @@
 package com.stockanalyser.privateapp;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.graphics.Color;
+import android.net.Uri;
 import android.net.http.SslError;
+import android.view.View;
 import android.webkit.*;
 import android.widget.*;
-import android.view.ViewGroup;
-import android.text.InputType;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+import org.json.JSONObject;
+import org.json.JSONArray;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Locale;
+import java.util.Set;
 
-/** Native shell for the private, TLS-protected Stock Analyser host. No brokerage access,
- * no JavaScript bridge, no untrusted cross-origin navigation, no certificate bypass. */
+/** R30: local UI, official login and passive daily capture. No native bridge or credential export. */
 public final class MainActivity extends Activity {
-    private WebView web;
-    private String origin = "";
-    private LinearLayout layout;
-    private TextView status;
-    private final String STORE = "host_settings";
-    private static String normalizeOrigin(String value) { return OriginPolicy.normalize(value); }
-    private boolean allowed(String value) { return OriginPolicy.allows(origin, value); }
-    private boolean pageFailed;
-    @Override public void onCreate(Bundle saved) {
-        super.onCreate(saved);
-        layout=new LinearLayout(this); layout.setOrientation(LinearLayout.VERTICAL); layout.setBackgroundColor(Color.WHITE);
-        layout.setFitsSystemWindows(true);setContentView(layout);
-        LinearLayout bar=new LinearLayout(this);bar.setOrientation(LinearLayout.HORIZONTAL);bar.setPadding(8,6,8,6);bar.setBackgroundColor(Color.rgb(23,63,100));
-        Button home=new Button(this);home.setText("Home");Button host=new Button(this);host.setText("Host");Button refresh=new Button(this);refresh.setText("Reload");bar.addView(home);bar.addView(refresh);bar.addView(host);layout.addView(bar);
-        status=new TextView(this);status.setPadding(12,8,12,8);status.setText("Connect to your private host");layout.addView(status);
-        web=new WebView(this);layout.addView(web,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1));
-        WebSettings settings=web.getSettings();settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);settings.setJavaScriptCanOpenWindowsAutomatically(false);settings.setSupportMultipleWindows(false);settings.setCacheMode(WebSettings.LOAD_NO_CACHE);settings.setSafeBrowsingEnabled(true);
-        CookieManager.getInstance().setAcceptCookie(true);CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);
-        web.setWebViewClient(new WebViewClient(){
-            @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest req){return !allowed(req.getUrl().toString());}
-            @Override public void onPageStarted(WebView view,String url,android.graphics.Bitmap icon){pageFailed=false;status.setText("Loading private host…");}
-            @Override public void onPageFinished(WebView view,String url){if(!pageFailed && allowed(url))status.setText("Private research · "+origin);}
-            @Override public void onReceivedSslError(WebView v,SslErrorHandler h,SslError e){h.cancel();pageFailed=true;status.setText("TLS certificate not trusted. Configure the host certificate; do not bypass the error.");}
-            @Override public void onReceivedError(WebView view,WebResourceRequest req,WebResourceError e){if(req.isForMainFrame()){pageFailed=true;status.setText("Host unavailable. Check the private connection and retry.");}}
-        });
-        web.setDownloadListener((url,userAgent,contentDisposition,mimetype,length)->{
-            if(!allowed(url))return;
-            new AlertDialog.Builder(this).setTitle("Analysis archive").setMessage("For a downloadable research archive, open the same HTTPS host in your mobile browser, connect and use its export link. Reports remain available in this app.").setPositiveButton("OK",null).show();
-        });
-        home.setOnClickListener(v->{if(!origin.isEmpty())web.loadUrl(origin+"/");else chooseHost();});refresh.setOnClickListener(v->{if(!origin.isEmpty())web.reload();else chooseHost();});host.setOnClickListener(v->chooseHost());
-        String savedOrigin=normalizeOrigin(getSharedPreferences(STORE,MODE_PRIVATE).getString("origin",""));if(savedOrigin!=null){origin=savedOrigin;web.loadUrl(origin+"/");}else chooseHost();
+    private static final String LOCAL="file:///android_asset/home.html", SIGNIN="https://www.tradingview.com/accounts/signin/";
+    private static final int EXPORT=307;
+    private final Handler clock=new Handler(Looper.getMainLooper());
+    private WebView home,provider;
+    private LinearLayout work;
+    private TextView status,detail,report;
+    private ScrollView resultScroll;
+    private Button back,export;
+    private String selected="",chartUrl="",probe="",phase="idle",exportJson="";
+    private JSONObject registry;
+    private long deadline,navEpoch,generation;
+    private boolean loaded,probing,foreground,observerSupported;
+    private final Runnable poll=this::tick;
+
+    private String asset(String file)throws Exception{
+        try(InputStream in=getAssets().open(file)){
+            java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
+            byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);
+            return new String(out.toByteArray(),StandardCharsets.UTF_8);
+        }
     }
-    private void chooseHost(){
-        EditText input=new EditText(this);input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);input.setSingleLine(true);input.setHint("https://your-host:9443");input.setText(origin);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Private analysis host").setMessage("Use a trusted HTTPS origin. The host must run the Windows acquisition and analysis services.").setView(input).setPositiveButton("Connect",null).setNegativeButton("Cancel",null).create();
-        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{String parsed=normalizeOrigin(input.getText().toString());if(parsed==null){input.setError("Enter a valid HTTPS origin only");return;}boolean changed=!origin.equals(parsed);origin=parsed;getSharedPreferences(STORE,MODE_PRIVATE).edit().putString("origin",origin).apply();if(changed){web.stopLoading();web.clearHistory();web.clearCache(true);final String requested=origin;CookieManager.getInstance().removeAllCookies(ok->{CookieManager.getInstance().flush();if(web!=null && !isDestroyed() && requested.equals(origin))web.loadUrl(requested+"/");});}else web.loadUrl(origin+"/");dialog.dismiss();}));dialog.show();
+    private boolean allowed(String url){try{Uri u=Uri.parse(url);return "https".equals(u.getScheme())&&("www.tradingview.com".equals(u.getHost())||"tradingview.com".equals(u.getHost()))&&u.getUserInfo()==null&&(u.getPort()==-1||u.getPort()==443);}catch(Exception e){return false;}}
+    private boolean active(){return phase.equals("checking")||phase.equals("login")||phase.equals("rechecking")||phase.equals("capture");}
+    private boolean chart(String url){if(!allowed(url))return false;Uri u=Uri.parse(url);return u.getPath()!=null&&u.getPath().startsWith("/chart/")&&("EGX:"+selected).equals(u.getQueryParameter("symbol"));}
+    @Override public void onCreate(Bundle state){super.onCreate(state);
+        String script;
+        try{registry=new JSONObject(asset("registry.json"));probe=asset("auth-probe.js");script=asset("daily-observer.js");}
+        catch(Exception e){TextView err=new TextView(this);err.setText("Bundled acquisition assets unavailable");setContentView(err);return;}
+        FrameLayout root=new FrameLayout(this);root.setFitsSystemWindows(true);setContentView(root);
+        home=new WebView(this);configure(home,true);home.getSettings().setBlockNetworkLoads(true);root.addView(home,new FrameLayout.LayoutParams(-1,-1));
+        home.setWebViewClient(new WebViewClient(){@Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){Uri u=r.getUrl();if(r.isForMainFrame()&&"sta-action".equals(u.getScheme())&&"start".equals(u.getHost())){String s=u.getQueryParameter("symbol");if(s!=null&&registry.has(s))begin(s);}return true;}});
+        work=new LinearLayout(this);work.setOrientation(LinearLayout.VERTICAL);work.setBackgroundColor(Color.rgb(244,247,250));root.addView(work,new FrameLayout.LayoutParams(-1,-1));
+        TextView heading=text("Stock Analyser  ·  Osama Amin™",20);heading.setTextColor(Color.WHITE);heading.setBackgroundColor(Color.rgb(18,43,71));work.addView(heading);
+        status=text("",19);work.addView(status);detail=text("",14);work.addView(detail);
+        provider=new WebView(this);configure(provider,false);work.addView(provider,new LinearLayout.LayoutParams(-1,0,1));
+        resultScroll=new ScrollView(this);report=text("",14);report.setTextIsSelectable(true);resultScroll.addView(report);work.addView(resultScroll,new LinearLayout.LayoutParams(-1,0,1));resultScroll.setVisibility(View.GONE);
+        export=new Button(this);export.setText("Export captured daily data (JSON)");export.setVisibility(View.GONE);work.addView(export);
+        export.setOnClickListener(v->{if(exportJson.isEmpty())return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,selected+"_1D_capture.json");startActivityForResult(i,EXPORT);});
+        back=new Button(this);back.setText("Cancel / back to stocks");work.addView(back);back.setOnClickListener(v->returnHome());
+        observerSupported=WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
+        if(observerSupported){try{WebViewCompat.addDocumentStartJavaScript(provider,script,Set.of("https://www.tradingview.com","https://tradingview.com"));}catch(Exception e){observerSupported=false;}}
+        provider.setWebViewClient(new WebViewClient(){
+            @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){if(!r.isForMainFrame())return false;if(allowed(r.getUrl().toString()))return false;if(active())fail("Unsupported external sign-in or redirect. Use the official provider's supported sign-in method.");return true;}
+            @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap icon){navEpoch++;loaded=false;probing=false;if(active()&&!allowed(url))fail("Unexpected provider origin");}
+            @Override public void onPageFinished(WebView v,String url){if(active()&&allowed(url)&&url.equals(v.getUrl())){loaded=true;tick();}}
+            @Override public void onReceivedSslError(WebView v,SslErrorHandler h,SslError e){h.cancel();if(active())fail("TLS validation failed; certificate not bypassed.");}
+            @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(active()&&r.isForMainFrame())fail("Provider unavailable or connection failed.");}
+            @Override public void onReceivedHttpError(WebView v,WebResourceRequest r,WebResourceResponse e){if(active()&&r.isForMainFrame())fail("Provider returned HTTP "+e.getStatusCode()+". Access restrictions are not bypassed.");}
+            @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){if(active())fail("Provider browser renderer stopped. Restart application.");return false;}
+        });
+        CookieManager.getInstance().setAcceptCookie(true);CookieManager.getInstance().setAcceptThirdPartyCookies(provider,false);
+        work.setVisibility(View.GONE);home.loadUrl(LOCAL);
     }
-    @Override public void onBackPressed(){if(web!=null&&web.canGoBack())web.goBack();else super.onBackPressed();}
-    @Override public void onDestroy(){if(web!=null){web.stopLoading();web.destroy();web=null;}super.onDestroy();}
+    private TextView text(String val,int sp){TextView t=new TextView(this);t.setText(val);t.setTextSize(sp);t.setTextColor(Color.rgb(23,37,54));t.setPadding(18,12,18,12);return t;}
+    private void configure(WebView w,boolean local){WebSettings s=w.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(!local);s.setAllowContentAccess(false);s.setAllowFileAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setJavaScriptCanOpenWindowsAutomatically(false);s.setSupportMultipleWindows(false);s.setSafeBrowsingEnabled(true);}
+    private void begin(String sym){
+        chartUrl=registry.optString(sym,"");if(!allowed(chartUrl)||!("EGX:"+sym).equals(Uri.parse(chartUrl).getQueryParameter("symbol")))return;
+        selected=sym;generation++;navEpoch++;loaded=false;probing=false;phase="checking";exportJson="";
+        home.setVisibility(View.GONE);work.setVisibility(View.VISIBLE);provider.setVisibility(View.VISIBLE);resultScroll.setVisibility(View.GONE);export.setVisibility(View.GONE);
+        back.setText("Cancel / back to stocks");status.setText("Checking saved session · EGX:"+sym);
+        detail.setText("The app reuses its own saved TradingView session first. No Chrome cookies or passwords are copied.");
+        if(!observerSupported){fail("This Android System WebView does not support document-start observation. Update it and retry.");return;}
+        deadline=SystemClock.elapsedRealtime()+60000;provider.loadUrl(chartUrl);schedule();
+    }
+    private void schedule(){clock.removeCallbacks(poll);if(foreground&&active())clock.postDelayed(poll,1200);}
+    private void tick(){
+        clock.removeCallbacks(poll);if(!foreground||!active())return;
+        if(SystemClock.elapsedRealtime()>=deadline){fail(phase.equals("capture")?"Daily capture timed out. No fresh, verified daily series was accepted. See the last acquisition status.":"Authentication or chart verification timed out.");return;}
+        if(!loaded||probing||!allowed(provider.getUrl())){schedule();return;}
+        long g=generation,e=navEpoch;String url=provider.getUrl();probing=true;
+        String expression=phase.equals("capture")?"(function(){const a="+probe+";if(a!=='verified')return {status:'session_'+a};return typeof window.__staDailyTick==='function'?window.__staDailyTick():{status:'observer_unavailable'};})()":probe;
+        provider.evaluateJavascript(expression,value->{
+            if(g!=generation||e!=navEpoch||!active()||!url.equals(provider.getUrl()))return;
+            probing=false;
+            if(phase.equals("capture"))handleCapture(value,url);
+            else if("\"access_review_required\"".equals(value))fail("Provider access review required. No data accepted.");
+            else if("\"login_required\"".equals(value)){
+                if(phase.equals("rechecking"))fail("Authentication not retained in the app's provider session.");
+                else if(!phase.equals("login")){phase="login";loaded=false;status.setText("TradingView sign-in required");detail.setText("Sign in below on the official provider page. The selected stock resumes automatically.");deadline=SystemClock.elapsedRealtime()+300000;provider.loadUrl(SIGNIN);}
+            }else if("\"verified\"".equals(value)){
+                if(phase.equals("login")){CookieManager.getInstance().flush();phase="rechecking";loaded=false;status.setText("Login detected · reopening EGX:"+selected);detail.setText("Verifying the same stock request automatically.");deadline=SystemClock.elapsedRealtime()+60000;provider.loadUrl(chartUrl);}
+                else if(chart(url)){phase="capture";CookieManager.getInstance().flush();status.setText("Acquiring daily prices · EGX:"+selected);detail.setText("Session verified. Checking interval and waiting for a fresh daily chart response.");deadline=SystemClock.elapsedRealtime()+90000;}
+            }
+            schedule();
+        });schedule();
+    }
+    private void handleCapture(String value,String url){
+        if(!chart(url)){fail("Selected chart identity changed.");return;}
+        try{
+            JSONObject x=new JSONObject(value);
+            String state=x.optString("status","unverified");int frames=x.optInt("framesSeen"),requests=x.optInt("freshRequests");
+            detail.setText("Status: "+state+"\nChart messages: "+frames+" · Fresh daily requests: "+requests+" · Rows observed: "+x.optInt("bars"));
+            if(state.equals("structured_partial")){accept(x);return;}
+            if(state.equals("capture_limit_reached")||state.equals("interval_changed")||state.equals("session_access_review_required")||state.equals("session_login_required")||state.equals("observer_unavailable"))fail("Capture stopped: "+state+". No data accepted.");
+        }catch(Exception e){detail.setText("Waiting for a readable capture status. No data accepted yet.");}
+    }
+    private String date(long time){return Instant.ofEpochSecond(time).atZone(ZoneOffset.UTC).toLocalDate().toString();}
+    private String price(double x){return String.format(Locale.US,"%.2f",x);}
+    private void accept(JSONObject x)throws Exception{
+        if(!x.optBoolean("interval_change_verified")||!x.optBoolean("fresh_response_detected")||!"1D".equals(x.optString("requested_interval"))||x.optInt("freshRequests")<=0||x.optInt("invalid")!=0){fail("Daily evidence flags are incomplete.");return;}
+        JSONArray groups=x.getJSONArray("groups");if(groups.length()==0||groups.length()>20){fail("Missing or ambiguous series groups.");return;}
+        StringBuilder out=new StringBuilder();int total=0;
+        for(int k=0;k<groups.length();k++){
+            JSONObject group=groups.getJSONObject(k);String sym=group.getString("symbol");
+            if(!(sym.equals("EGX:"+selected)||sym.equals("EGX_DLY:"+selected))||!"1D".equals(group.getString("resolution"))||!"websocket".equals(group.getString("transport"))){fail("Series does not match selected stock or daily interval.");return;}
+            JSONArray bars=group.getJSONArray("bars");if(bars.length()==0||bars.length()>15000){fail("Invalid series size.");return;}
+            long prev=0;int missing=0;
+            for(int i=0;i<bars.length();i++){JSONObject b=bars.getJSONObject(i);long time=b.getLong("time");double o=b.getDouble("open"),h=b.getDouble("high"),l=b.getDouble("low"),c=b.getDouble("close");
+                if(time<=prev||time>4102444800L||!Double.isFinite(o)||!Double.isFinite(h)||!Double.isFinite(l)||!Double.isFinite(c)||Math.min(Math.min(o,h),Math.min(l,c))<=0||h<Math.max(Math.max(o,c),l)||l>Math.min(Math.min(o,c),h)){fail("Daily bars failed native price/time validation.");return;}
+                prev=time;if(b.isNull("volume"))missing++;else{double vol=b.getDouble("volume");if(!Double.isFinite(vol)||vol<0){fail("Invalid volume value.");return;}}
+            }
+            total+=bars.length();JSONObject first=bars.getJSONObject(0),last=bars.getJSONObject(bars.length()-1);
+            out.append("SERIES ").append(k+1).append(" · ").append(sym).append(" · 1D\n").append(bars.length()).append(" bars · ").append(date(first.getLong("time"))).append(" → ").append(date(last.getLong("time"))).append("\nLatest close: ").append(price(last.getDouble("close"))).append(" ").append(group.optString("currency","unspecified")).append("\nAdjustment: ").append(group.optString("adjustment","unspecified")).append(" · Session: ").append(group.optString("session","unspecified")).append("\nMissing volume: ").append(missing).append("\n\nDate | O / H / L / C | Volume\n");
+            for(int i=Math.max(0,bars.length()-15);i<bars.length();i++){JSONObject b=bars.getJSONObject(i);out.append(date(b.getLong("time"))).append("\n").append(price(b.getDouble("open"))).append(" / ").append(price(b.getDouble("high"))).append(" / ").append(price(b.getDouble("low"))).append(" / ").append(price(b.getDouble("close"))).append(" | ").append(b.isNull("volume")?"—":String.format(Locale.US,"%.0f",b.getDouble("volume"))).append("\n");}out.append("\n");
+        }
+        x.put("requested_symbol","EGX:"+selected);x.put("captured_at_utc",Instant.now().toString());x.put("source","TradingView provider WebView observed chart response");x.put("limitations","Structured partial: completeness, final-bar closure, execution qualification and financial data are not verified. Groups are not merged.");
+        exportJson=x.toString(2);phase="complete";generation++;provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);
+        status.setText("Daily data captured · EGX:"+selected);detail.setText(total+" bars across "+groups.length()+" series · structured_partial\nObserved prices only; completeness and bar closure are not verified.");report.setText(out.toString());resultScroll.setVisibility(View.VISIBLE);export.setVisibility(View.VISIBLE);back.setText("Back to stocks");CookieManager.getInstance().flush();
+    }
+    private void fail(String msg){phase="blocked";generation++;clock.removeCallbacks(poll);provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);status.setText("Acquisition not verified");detail.setText(msg+"\n"+detail.getText());exportJson="";export.setVisibility(View.GONE);back.setText("Back to stocks");}
+    private void returnHome(){phase="idle";generation++;navEpoch++;clock.removeCallbacks(poll);provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);CookieManager.getInstance().flush();work.setVisibility(View.GONE);home.setVisibility(View.VISIBLE);}
+    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==EXPORT&&result==RESULT_OK&&data!=null&&data.getData()!=null&&!exportJson.isEmpty()){try(OutputStream o=getContentResolver().openOutputStream(data.getData())){if(o==null)throw new Exception("No output");o.write(exportJson.getBytes(StandardCharsets.UTF_8));Toast.makeText(this,"Captured series exported",Toast.LENGTH_SHORT).show();}catch(Exception e){Toast.makeText(this,"Export failed",Toast.LENGTH_LONG).show();}}}
+    @Override protected void onResume(){super.onResume();foreground=true;schedule();}
+    @Override protected void onPause(){foreground=false;clock.removeCallbacks(poll);CookieManager.getInstance().flush();super.onPause();}
+    @Override public void onBackPressed(){if(work!=null&&work.getVisibility()==View.VISIBLE)returnHome();else super.onBackPressed();}
+    @Override protected void onDestroy(){phase="idle";generation++;clock.removeCallbacksAndMessages(null);if(provider!=null)provider.destroy();if(home!=null)home.destroy();super.onDestroy();}
 }
