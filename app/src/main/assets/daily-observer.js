@@ -1,4 +1,4 @@
-/* R35: bounded chart zoom-out experiment; passive observer unchanged. Never sends protocol requests or exports credentials. */
+/* R36: bounded five-year Date Range experiment. Passive collector unchanged. No protocol requests or credential export. */
 function makeCollector(expected){
   let seq=0,boundary=Infinity,overflow=false,fresh=0,framesSeen=0,invalid=0;
   const symbols=new Map(),series=new Map(),groups=new Map();
@@ -65,52 +65,68 @@ else (function installObserver(makeCollector){
   const send=Native.prototype.send;
   Native.prototype.send=function(raw){const result=send.apply(this,arguments);const id=ids.get(this);if(id&&typeof raw==="string")collector.observe(id,"out",raw);return result};
   window.WebSocket=new Proxy(Native,{construct(target,args){const ws=new target(...args);if(eligible(ws)){const id=++serial;ids.set(ws,id);ws.addEventListener("message",e=>{if(typeof e.data==="string")collector.observe(id,"in",e.data)})}return ws}});
-  let phase="initial",last="",stable=0,sequence=[];
-  const zoomTarget=5; let zoomClicks=0,zoomWait=0,zoomMode="not_attempted";
+  let phase="initial",last="",stable=0,sequence=[],rangeMode="not_attempted",rangePolls=0,rangeSettle=0;
   const visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility==="visible"&&!e.closest("[hidden],[aria-hidden=true]");
   const enabled=e=>visible(e)&&!e.disabled&&e.getAttribute("aria-disabled")!=="true";
-  const labels=e=>[e.getAttribute("aria-label"),e.getAttribute("data-tooltip"),e.getAttribute("title"),e.innerText,e.getAttribute("data-value")].filter(Boolean); const label=e=>labels(e).find(s=>code(s))||"";
+  const labels=e=>[e.getAttribute("aria-label"),e.getAttribute("data-tooltip"),e.getAttribute("title"),e.innerText,e.getAttribute("data-value")].filter(Boolean);
   const code=s=>{s=String(s).trim().toLowerCase();if(["d","1d","1 day"].includes(s))return "1D";if(["w","1w","1 week"].includes(s))return "1W";return /^\d+\s+(seconds?|minutes?|hours?|days?|weeks?|months?)$/.test(s)?s:""};
-  // Only an unambiguous, visible provider control labelled Zoom out is eligible.
-  const zoomControls=()=>[...document.querySelectorAll("button,[role=button]")].filter(e=>enabled(e)&&labels(e).some(s=>/^zoom\s*out$/i.test(String(s).trim())));
+  const label=e=>labels(e).find(s=>code(s))||"";
+  const controls=(selector,match)=>[...document.querySelectorAll(selector)].filter(e=>enabled(e)&&labels(e).some(s=>match.test(String(s).trim())));
+  const rangeButtons=()=>controls("button,[role=button]",/^date\s+range$/i);
+  const fiveYearOptions=()=>controls("button,[role=button],[role=menuitem],[role=menuitemradio],[role=option]",/^5\s*(?:y|yr|yrs|year|years)$/i);
+  const intervalButtons=()=>[...document.querySelectorAll("button[aria-haspopup=menu],button[data-name=header-toolbar-intervals], [data-name=header-toolbar-intervals] button, button[data-name=interval-dialog-button]")].filter(e=>enabled(e)&&code(label(e)));
+  function chooseInterval(button,target){
+    const opts=[...document.querySelectorAll("[data-qa-id=interval-menu-item][data-role=menuitem], [role=menuitem], [role=menuitemradio], [role=option]")].filter(e=>enabled(e)&&(e.getAttribute("data-value")===target||code(label(e))===target));
+    if(opts.length===1){if(target==="1D")collector.arm();phase=target==="1W"?"wait_week":"wait_day";opts[0].click()}
+    else if(![...document.querySelectorAll("[data-qa-id=interval-menu-item]")].some(visible))button.click();
+  }
+  function rangeEvidence(groups){
+    return groups.map(g=>{
+      const first=g.bars[0]?.time,last=g.bars[g.bars.length-1]?.time;
+      const date=t=>Number.isFinite(t)?new Date(t*1000).toISOString().slice(0,10):null;
+      const span=Number.isFinite(first)&&Number.isFinite(last)?Math.floor((last-first)/86400):null;
+      return {symbol:g.symbol,resolution:g.resolution,first_date_utc:date(first),last_date_utc:date(last),bars:g.bars.length,span_days:span};
+    });
+  }
   function tick(){
-    const snap=collector.snapshot(),base={phase,framesSeen:snap.framesSeen,freshRequests:snap.freshRequests,intervalSequence:sequence,zoom_experiment:{release:"R35",mode:zoomMode,click_attempts:zoomClicks,target_clicks:zoomTarget,zoom_effect_verified:false}};
+    const snap=collector.snapshot(),base={phase,framesSeen:snap.framesSeen,freshRequests:snap.freshRequests,intervalSequence:sequence,date_range_experiment:{release:"R36",target:"5Y",mode:rangeMode,range_selection_verified:false}};
     if(snap.overflow)return {...base,status:"capture_limit_reached"};
-    const buttons=[...document.querySelectorAll("button[aria-haspopup=menu],button[data-name=header-toolbar-intervals], [data-name=header-toolbar-intervals] button, button[data-name=interval-dialog-button]")].filter(e=>enabled(e)&&code(label(e)));
+    // Date Range selection can temporarily hide the interval toolbar.
+    if(phase==="manual_range")return {...base,status:"manual_range_required"};
+    if(phase==="open_range"){
+      // An already visible exact 5Y preset is also an eligible ordinary chart control.
+      const opts=fiveYearOptions(),buttons=rangeButtons();
+      if(opts.length===1){collector.arm();rangeMode="automatic_preset_attempted";phase="range_settle";rangeSettle=0;opts[0].click();return {...base,status:"selecting_five_years"};}
+      if(opts.length===0&&buttons.length===1&&rangePolls===0)buttons[0].click();
+      if(++rangePolls>=5){collector.arm();rangeMode="manual_pending";phase="manual_range";return {...base,status:"manual_range_required"};}
+      return {...base,status:"waiting_date_range"};
+    }
+    if(phase==="range_settle"&&++rangeSettle<3)return {...base,status:"settling_date_range"};
+    const buttons=intervalButtons();
     if(buttons.length!==1)return {...base,status:"interval_control_missing_or_ambiguous",controlCount:buttons.length};
     const button=buttons[0],current=code(label(button));
-    if(phase==="initial"){sequence=[current];phase=current==="1W"?"zoom_week":"choose_week"}
-    if(phase==="choose_week"||phase==="choose_day"){
-      const target=phase==="choose_week"?"1W":"1D";
-      if(target==="1D"&&current!=="1W")return {...base,status:"interval_changed"};
-      const opts=[...document.querySelectorAll("[data-qa-id=interval-menu-item][data-role=menuitem], [role=menuitem], [role=menuitemradio], [role=option]")].filter(e=>enabled(e)&&(e.getAttribute("data-value")===target||code(label(e))===target));
-      if(opts.length===1){if(target==="1D")collector.arm();phase=target==="1W"?"wait_week":"wait_day";opts[0].click()}else if(![...document.querySelectorAll("[data-qa-id=interval-menu-item]")].some(visible))button.click();
-      return {...base,status:"switching_interval",target};
+    if(phase==="initial"){sequence=[current];phase=current==="1W"?"open_range":"choose_week"}
+    if(phase==="choose_week"){chooseInterval(button,"1W");return {...base,status:"switching_interval",target:"1W"};}
+    if(phase==="wait_week"){if(current==="1W"){sequence.push(current);phase="open_range"}return {...base,status:"verifying_week"};}
+    if(phase==="range_settle"){
+      if(current==="1D"){sequence.push(current);phase="collecting";return {...base,status:"verifying_daily"};}
+      phase="choose_day";
     }
-    if(phase==="wait_week"){if(current==="1W"){sequence.push(current);phase="zoom_week"}return {...base,status:"verifying_week"}}
-    if(phase==="zoom_week"){
-      if(current!=="1W")return {...base,status:"interval_changed"};
-      if(zoomClicks>=zoomTarget){zoomMode="automatic_control_attempted";phase="choose_day";return {...base,status:"zoom_attempt_complete"};}
-      const controls=zoomControls();
-      if(controls.length===1){zoomWait=0;zoomClicks++;controls[0].click();return {...base,status:"zooming_out",zoom_attempts:zoomClicks};}
-      if(++zoomWait>=3){phase="manual_zoom";zoomMode="manual_pending";return {...base,status:"manual_zoom_required"};}
-      return {...base,status:"waiting_zoom_control"};
+    if(phase==="choose_day"){
+      if(current==="1D"){sequence.push(current);phase="collecting";return {...base,status:"verifying_daily"};}
+      chooseInterval(button,"1D");return {...base,status:"switching_interval",target:"1D"};
     }
-    if(phase==="manual_zoom"){
-      if(current!=="1W")return {...base,status:"interval_changed"};
-      return {...base,status:"manual_zoom_required"};
-    }
-    if(phase==="wait_day"){if(current==="1D"){sequence.push(current);phase="collecting"}return {...base,status:"verifying_daily"}}
+    if(phase==="wait_day"){if(current==="1D"){sequence.push(current);phase="collecting"}return {...base,status:"verifying_daily"};}
     if(phase==="collecting"){
       if(current!=="1D")return {...base,status:"interval_changed"};
-      const now=collector.snapshot();const bars=now.groups.reduce((n,g)=>n+g.bars.length,0);
+      const now=collector.snapshot(),bars=now.groups.reduce((n,g)=>n+g.bars.length,0);
       const signature=JSON.stringify(now.groups.map(g=>[g.symbol,g.adjustment,g.session,g.currency,g.chart_type,g.bars.length,g.bars[0]?.time,g.bars[g.bars.length-1]?.time]));
       stable=bars>0&&signature===last?stable+1:0;last=signature;
-      if(stable>=2&&now.freshRequests>0&&now.invalid===0&&!now.overflow)return {...base,status:"structured_partial",requested_interval:"1D",interval_change_verified:true,fresh_response_detected:true,groups:now.groups,invalid:now.invalid,intervalSequence:sequence};
+      if(stable>=2&&now.freshRequests>0&&now.invalid===0&&!now.overflow)return {...base,status:"structured_partial",requested_interval:"1D",interval_change_verified:true,fresh_response_detected:true,groups:now.groups,invalid:now.invalid,intervalSequence:sequence,date_range_experiment:{...base.date_range_experiment,observed_series:rangeEvidence(now.groups)}};
       return {...base,status:"awaiting_fresh_daily_data",bars,invalid:now.invalid};
     }
     return {...base,status:"unverified"};
   }
-  Object.defineProperty(window,"__staConfirmZoom",{value:()=>{if(phase!=="manual_zoom")return false;zoomMode="manual_confirmed";phase="choose_day";return true;},writable:false,configurable:false});
+  Object.defineProperty(window,"__staConfirmRange",{value:()=>{if(phase!=="manual_range")return false;rangeMode="manual_confirmed";rangeSettle=0;phase="range_settle";return true;},writable:false,configurable:false});
   Object.defineProperty(window,"__staDailyTick",{value:tick,writable:false,configurable:false});
 })(makeCollector);

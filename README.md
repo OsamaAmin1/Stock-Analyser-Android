@@ -1,4 +1,4 @@
-# Stock Analyser R35 — Android trading acquisition test
+# Stock Analyser R36 — Android trading acquisition test
 
 Stock selection → existing app WebView session check → automatic official login if required → automatic return to selected stock → observed daily interval transition → fresh selected-symbol chart response → daily series UI and JSON export. 103 approved EGX registry records; Osama Amin™. No Windows host needed for this test.
 
@@ -17,3 +17,6 @@ The requested scope is all available daily history (1D), without range selection
 
 ## R35 — controlled weekly zoom experiment
 Before reselecting daily, the app selects weekly and tries five clicks on a single visible enabled provider button explicitly labelled Zoom out, with the existing polling interval between attempts. If absent or ambiguous after three polls, the user can zoom the weekly chart manually and confirm. No page zoom, internal APIs, protocol requests, access-control bypass, or new provider. Use only with permission. The export records attempted clicks/manual confirmation, not a verified zoom effect. Compare ABUK count, earliest date, latest date and adjustment to R34 (300 daily bars, 2025-09-22 to 2026-12-10, splits). Stable response remains partial. Actual device behavior and full history remain unverified. Original collector, locks, authentication and byte export unchanged. No new credentials or data in this public repository.
+
+## R36 — five-year Date Range experiment
+Use the ordinary chart Date Range control and select a uniquely labelled 5Y/5 years preset. Start on weekly to ensure a fresh daily transition; if the preset itself changes interval to daily, the collector was armed before selection. Otherwise select daily after settling. Manual fallback asks the user to select the five-year preset and confirm, then verifies daily. Only accept a fresh resolved daily series; no stale cached or weekly bars. No chart-internal APIs or direct requests. Use only with source permission. Range selection attempts/manual confirmation are not independent coverage evidence; export actual earliest/latest dates, counts and calendar span for each series. All-history goal and partial-unverified status remain unchanged. Five years is an experiment, not a permanent limit. R35 remains in Git history; its zoom fixture is retired from R36 CI. Existing collectors, data contracts, auth and export preserved.

@@ -23,7 +23,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Locale;
 
-/** R35: chart zoom experiment before daily capture; existing session and export remain. */
+/** R36: five-year Date Range experiment before daily capture; existing session and export remain. */
 public final class MainActivity extends Activity {
     private static final String LOCAL="file:///android_asset/home.html", SIGNIN="https://www.tradingview.com/accounts/signin/", ACCOUNT_HOME="https://www.tradingview.com/";
     private static final int EXPORT=307;
@@ -32,7 +32,7 @@ public final class MainActivity extends Activity {
     private LinearLayout work;
     private TextView status,detail,report;
     private ScrollView resultScroll;
-    private Button back,export,chooseExport,confirmZoom; private boolean manualZoomOffered; private CaptureExport captureExport; private boolean exportBusy;
+    private Button back,export,chooseExport,confirmRange; private boolean manualRangeOffered; private CaptureExport captureExport; private boolean exportBusy;
     private String selected="",chartUrl="",probe="",phase="idle",exportJson="";
     private JSONObject registry;
     private long deadline,navEpoch,generation,phaseStarted,probeStarted; private int probes; private boolean triedLogin,sessionVerified; private int externalLoginBlocks; private boolean recoveringLogin; private Button accountHelp; private String lastAuth="not_checked";
@@ -68,14 +68,14 @@ public final class MainActivity extends Activity {
         chooseExport.setOnClickListener(v->chooseDestination());
         accountHelp=new Button(this);accountHelp.setText("How to enable TradingView email login");accountHelp.setVisibility(View.GONE);work.addView(accountHelp);
         accountHelp.setOnClickListener(v->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.tradingview.com/support/solutions/43000599943-i-want-to-log-in-with-my-email-username-and-password-how-can-i-do-that/")));}catch(Exception e){Toast.makeText(this,"Open TradingView Help in your browser",Toast.LENGTH_LONG).show();}});
-        confirmZoom=new Button(this);confirmZoom.setText("Zoom finished — continue to daily");confirmZoom.setVisibility(View.GONE);work.addView(confirmZoom);
-        confirmZoom.setOnClickListener(v->{
+        confirmRange=new Button(this);confirmRange.setText("5 years selected — continue to daily");confirmRange.setVisibility(View.GONE);work.addView(confirmRange);
+        confirmRange.setOnClickListener(v->{
             if(!phase.equals("capture")||!chart(provider.getUrl()))return;
-            confirmZoom.setEnabled(false);final long request=generation,epoch=navEpoch;
-            provider.evaluateJavascript("typeof window.__staConfirmZoom==='function'&&window.__staConfirmZoom()",value->{
+            confirmRange.setEnabled(false);final long request=generation,epoch=navEpoch;
+            provider.evaluateJavascript("typeof window.__staConfirmRange==='function'&&window.__staConfirmRange()",value->{
                 if(request!=generation||epoch!=navEpoch||!phase.equals("capture"))return;
-                confirmZoom.setEnabled(true);
-                if("true".equals(value)){confirmZoom.setVisibility(View.GONE);detail.setText("Zoom confirmed by user. Returning to daily interval.");schedule();}
+                confirmRange.setEnabled(true);
+                if("true".equals(value)){confirmRange.setVisibility(View.GONE);detail.setText("Five-year range confirmed by user. Verifying daily interval.");schedule();}
             });
         });
         back=new Button(this);back.setText("Cancel / back to stocks");work.addView(back);back.setOnClickListener(v->{if(!exportBusy)returnHome();});
@@ -107,7 +107,7 @@ public final class MainActivity extends Activity {
     private void configure(WebView w,boolean local){WebSettings s=w.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(!local);s.setAllowContentAccess(false);s.setAllowFileAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setJavaScriptCanOpenWindowsAutomatically(false);s.setSupportMultipleWindows(false);s.setSafeBrowsingEnabled(true);}
     private void begin(String sym){
         chartUrl=registry.optString(sym,"");if(!allowed(chartUrl)||!("EGX:"+sym).equals(Uri.parse(chartUrl).getQueryParameter("symbol")))return;
-        manualZoomOffered=false;confirmZoom.setEnabled(true);confirmZoom.setVisibility(View.GONE);
+        manualRangeOffered=false;confirmRange.setEnabled(true);confirmRange.setVisibility(View.GONE);
         selected=sym;generation++;navEpoch++;loaded=false;probing=false;phase="checking";exportJson="";triedLogin=false;sessionVerified=false;externalLoginBlocks=0;recoveringLogin=false;accountHelp.setVisibility(View.GONE);probes=0;lastAuth="not_checked";phaseStarted=SystemClock.elapsedRealtime();
         home.setVisibility(View.GONE);work.setVisibility(View.VISIBLE);provider.setVisibility(View.VISIBLE);resultScroll.setVisibility(View.GONE);export.setVisibility(View.GONE);chooseExport.setVisibility(View.GONE);
         back.setText("Cancel / back to stocks");status.setText("Checking saved session · EGX:"+sym);
@@ -190,13 +190,13 @@ public final class MainActivity extends Activity {
             JSONObject x=new JSONObject(value);
             String state=x.optString("status","unverified");int frames=x.optInt("framesSeen"),requests=x.optInt("freshRequests");
             detail.setText("Status: "+state+"\nChart messages: "+frames+" · Fresh daily requests: "+requests+" · Rows observed: "+x.optInt("bars"));
-            if(state.equals("manual_zoom_required")){
-                if(!manualZoomOffered){manualZoomOffered=true;deadline=SystemClock.elapsedRealtime()+120000;}
-                confirmZoom.setVisibility(View.VISIBLE);
-                detail.setText("Zoom out the WEEKLY chart using its own zoom-out control or pinch gesture. Keep 1W selected. Tap Zoom finished to resume automatic daily capture.");return;
+            if(state.equals("manual_range_required")){
+                if(!manualRangeOffered){manualRangeOffered=true;deadline=SystemClock.elapsedRealtime()+120000;}
+                confirmRange.setVisibility(View.VISIBLE);
+                detail.setText("Open the chart Date Range menu, select 5 years (5Y), then tap 5 years selected. The app will verify and select daily automatically.");return;
             }
-            confirmZoom.setVisibility(View.GONE);
-            if(state.equals("zooming_out"))detail.append("\nChart zoom-out attempts: "+x.optInt("zoom_attempts")+" / 5");
+            confirmRange.setVisibility(View.GONE);
+            if(state.equals("waiting_date_range")||state.equals("selecting_five_years")||state.equals("settling_date_range"))detail.append("\nDate Range experiment: 5 years; daily interval checked next.");
             if(state.equals("structured_partial")){accept(x);return;}
             if(state.equals("capture_limit_reached")||state.equals("interval_changed")||state.equals("session_access_review_required")||state.equals("session_login_required")||state.equals("observer_unavailable"))fail("Capture stopped: "+state+". No data accepted.");
         }catch(Exception e){detail.setText("Waiting for a readable capture status. No data accepted yet.");}
@@ -228,12 +228,12 @@ public final class MainActivity extends Activity {
         status.setText("Daily data captured · EGX:"+selected);detail.setText(total+" bars across "+groups.length()+" series · structured_partial\nObserved prices only; completeness and bar closure are not verified.");report.setText(out.toString());resultScroll.setVisibility(View.VISIBLE);export.setVisibility(View.VISIBLE);chooseExport.setVisibility(View.VISIBLE);back.setText("Back to stocks");CookieManager.getInstance().flush();
         if(!restoring){try{captureExport.saveLatest(ExportBytes.encode(exportJson));}catch(Exception ex){detail.append("\nLocal recovery copy could not be saved; export before leaving this screen.");}}
         if(android.os.Build.VERSION.SDK_INT<29){export.setText("Choose save location (JSON)");chooseExport.setVisibility(View.GONE);}
-        JSONObject zoom=x.optJSONObject("zoom_experiment");
-        if(zoom!=null)detail.append("\nR35 zoom: "+zoom.optString("mode")+" · "+zoom.optInt("click_attempts")+" control attempts. Effect unverified.");
+        JSONObject range=x.optJSONObject("date_range_experiment");
+        if(range!=null)detail.append("\nR36 five-year experiment: "+range.optString("mode")+". Actual range shown by observed series dates above; selection effect not independently verified.");
         detail.append("\nRequested history: All available daily data (automatic)\nCoverage: "+HistoryPolicy.displayCoverage(false)+"\nJSON ready: "+ExportBytes.encode(exportJson).length+" bytes.");
     }
-    private void fail(String msg){confirmZoom.setVisibility(View.GONE);phase="blocked";generation++;recoveringLogin=false;clock.removeCallbacks(poll);provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);status.setText("Acquisition not verified");detail.setText(msg+"\n"+detail.getText());exportJson="";export.setVisibility(View.GONE);chooseExport.setVisibility(View.GONE);back.setText("Back to stocks");}
-    private void returnHome(){confirmZoom.setVisibility(View.GONE);phase="idle";generation++;recoveringLogin=false;accountHelp.setVisibility(View.GONE);navEpoch++;clock.removeCallbacks(poll);provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);CookieManager.getInstance().flush();work.setVisibility(View.GONE);home.setVisibility(View.VISIBLE);}
+    private void fail(String msg){confirmRange.setVisibility(View.GONE);phase="blocked";generation++;recoveringLogin=false;clock.removeCallbacks(poll);provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);status.setText("Acquisition not verified");detail.setText(msg+"\n"+detail.getText());exportJson="";export.setVisibility(View.GONE);chooseExport.setVisibility(View.GONE);back.setText("Back to stocks");}
+    private void returnHome(){confirmRange.setVisibility(View.GONE);phase="idle";generation++;recoveringLogin=false;accountHelp.setVisibility(View.GONE);navEpoch++;clock.removeCallbacks(poll);provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);CookieManager.getInstance().flush();work.setVisibility(View.GONE);home.setVisibility(View.VISIBLE);}
     private byte[] currentExport()throws Exception{
         if(!"complete".equals(phase))throw new java.io.IOException("No completed capture");
         byte[] bytes=ExportBytes.encode(exportJson);
