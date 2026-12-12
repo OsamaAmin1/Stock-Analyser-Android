@@ -1,4 +1,4 @@
-/* R37: daily first, then ordinary five-year chart range. Passive collector unchanged. */
+/* R38: manual chart interaction, passive daily observer only. */
 function makeCollector(expected){
   let seq=0,boundary=Infinity,overflow=false,fresh=0,framesSeen=0,invalid=0;
   const symbols=new Map(),series=new Map(),groups=new Map();
@@ -65,65 +65,14 @@ else (function installObserver(makeCollector){
   const send=Native.prototype.send;
   Native.prototype.send=function(raw){const result=send.apply(this,arguments);const id=ids.get(this);if(id&&typeof raw==="string")collector.observe(id,"out",raw);return result};
   window.WebSocket=new Proxy(Native,{construct(target,args){const ws=new target(...args);if(eligible(ws)){const id=++serial;ids.set(ws,id);ws.addEventListener("message",e=>{if(typeof e.data==="string")collector.observe(id,"in",e.data)})}return ws}});
-  let phase="initial",last="",stable=0,sequence=[],rangeMode="not_attempted",rangePolls=0,settle=0,before=[];
-  const visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility==="visible"&&!e.closest("[hidden],[aria-hidden=true]");
-  const enabled=e=>visible(e)&&!e.disabled&&e.getAttribute("aria-disabled")!=="true";
-  const labels=e=>[e.getAttribute("aria-label"),e.getAttribute("data-tooltip"),e.getAttribute("title"),e.innerText,e.getAttribute("data-value")].filter(Boolean);
-  const code=s=>{s=String(s).trim().toLowerCase();if(["d","1d","1 day"].includes(s))return "1D";if(["w","1w","1 week"].includes(s))return "1W";return /^\d+\s+(seconds?|minutes?|hours?|days?|weeks?|months?)$/.test(s)?s:""};
-  const label=e=>labels(e).find(s=>code(s))||"";
-  const controls=(selector,match)=>[...document.querySelectorAll(selector)].filter(e=>enabled(e)&&labels(e).some(s=>match.test(String(s).trim())));
-  const rangeButtons=()=>controls("button,[role=button]",/^date\s+range$/i);
-  const fiveYearOptions=()=>controls("button,[role=button],[role=menuitem],[role=menuitemradio],[role=option]",/^5\s*(?:y|yr|yrs|year|years)$/i);
-  const intervalButtons=()=>[...document.querySelectorAll("button[aria-haspopup=menu],button[data-name=header-toolbar-intervals], [data-name=header-toolbar-intervals] button, button[data-name=interval-dialog-button]")].filter(e=>enabled(e)&&code(label(e)));
-  function chooseInterval(button,target){
-    const opts=[...document.querySelectorAll("[data-qa-id=interval-menu-item][data-role=menuitem], [role=menuitem], [role=menuitemradio], [role=option]")].filter(e=>enabled(e)&&(e.getAttribute("data-value")===target||code(label(e))===target));
-    if(opts.length===1){if(target==="1D")collector.arm();phase=target==="1W"?"wait_week":"wait_day";opts[0].click()}
-    else if(![...document.querySelectorAll("[data-qa-id=interval-menu-item]")].some(visible))button.click();
+  // Arm before the first chart request. No automated page interaction or login probe.
+  collector.arm();
+  function snapshot(){
+    const s=collector.snapshot(),base={framesSeen:s.framesSeen,freshRequests:s.freshRequests,invalid:s.invalid,requested_interval:"1D",manual_workflow:{release:"R38",login_user_confirmed:true,interval_user_confirmed:"1D",range_user_confirmed:"5Y",range_selection_verified:false},interval_change_verified:false};
+    if(s.overflow)return {...base,status:"capture_limit_reached"};
+    if(s.invalid!==0)return {...base,status:"invalid_daily_rows"};
+    if(!s.freshRequests||!s.groups.length)return {...base,status:"no_observed_daily_data"};
+    return {...base,status:"structured_partial",fresh_response_detected:true,groups:s.groups};
   }
-  function evidence(groups){return groups.map(g=>({symbol:g.symbol,adjustment:g.adjustment,session:g.session,currency:g.currency,chart_type:g.chart_type,resolution:g.resolution,bars:g.bars.length,first_time:g.bars[0]?.time,last_time:g.bars[g.bars.length-1]?.time}));}
-  const identity=g=>JSON.stringify([g.symbol,g.adjustment,g.session,g.currency,g.chart_type,g.resolution]);
-  function tick(){
-    const snap=collector.snapshot(),bars=snap.groups.reduce((n,g)=>n+g.bars.length,0),base={phase,framesSeen:snap.framesSeen,freshRequests:snap.freshRequests,intervalSequence:sequence,bars,date_range_experiment:{release:"R37",target:"5Y",order:"daily_then_range",mode:rangeMode,range_selection_verified:false,before}};
-    if(snap.overflow)return {...base,status:"capture_limit_reached"};
-    // Do not clear the armed daily series when changing the displayed range.
-    // The provider may extend the existing series instead of creating a new one.
-    if(phase==="manual_range")return {...base,status:"manual_range_required"};
-    if(phase==="open_range"){
-      const opts=fiveYearOptions(),buttons=rangeButtons();
-      if(opts.length===1){rangeMode="automatic_preset_attempted";phase="range_settle";settle=0;last="";stable=0;opts[0].click();return {...base,status:"selecting_five_years"};}
-      if(opts.length===0&&buttons.length===1&&rangePolls===0)buttons[0].click();
-      if(++rangePolls>=5){rangeMode="manual_pending";phase="manual_range";return {...base,status:"manual_range_required"};}
-      return {...base,status:"waiting_date_range"};
-    }
-    const buttons=intervalButtons();
-    if(buttons.length!==1)return {...base,status:"interval_control_missing_or_ambiguous",controlCount:buttons.length};
-    const button=buttons[0],current=code(label(button));
-    if(phase==="initial"){sequence=[current];phase=current==="1D"?"choose_week":"choose_day";}
-    if(phase==="choose_week"){chooseInterval(button,"1W");return {...base,status:"switching_interval",target:"1W"};}
-    if(phase==="wait_week"){if(current==="1W"){sequence.push(current);phase="choose_day"}return {...base,status:"verifying_week"};}
-    if(phase==="choose_day"){chooseInterval(button,"1D");return {...base,status:"switching_interval",target:"1D"};}
-    if(phase==="wait_day"){if(current==="1D"){sequence.push(current);phase="initial_daily"}return {...base,status:"verifying_daily"};}
-    if(phase==="initial_daily"){
-      if(current!=="1D")return {...base,status:"interval_changed"};
-      if(bars>0&&snap.freshRequests>0&&snap.invalid===0){before=evidence(snap.groups);phase="open_range";return {...base,status:"daily_ready_for_range"};}
-      return {...base,status:"awaiting_fresh_daily_data"};
-    }
-    if(phase==="range_settle"){
-      // Never silently switch back after the preset: that would be the failed R36 order.
-      if(current!=="1D"){
-        rangeMode="manual_pending";phase="manual_range";return {...base,status:"manual_range_required"};
-      }
-      const after=evidence(snap.groups),signature=JSON.stringify(after);
-      stable=bars>0&&signature===last?stable+1:0;last=signature;
-      settle++;
-      const extended=after.some(g=>before.some(b=>identity(g)===identity(b)&&g.first_time<b.first_time&&g.bars>b.bars));
-      // Allow delayed range responses and mark unchanged coverage explicitly.
-      if(settle>=12&&stable>=3&&snap.freshRequests>0&&snap.invalid===0&&bars>0)
-        return {...base,status:"structured_partial",requested_interval:"1D",interval_change_verified:true,fresh_response_detected:true,groups:snap.groups,invalid:snap.invalid,date_range_experiment:{...base.date_range_experiment,observed_series:after,earlier_history_observed:extended,post_range_polls:settle}};
-      return {...base,status:"awaiting_range_daily_data",earlier_history_observed:extended};
-    }
-    return {...base,status:"unverified"};
-  }
-  Object.defineProperty(window,"__staConfirmRange",{value:()=>{if(phase!=="manual_range")return false;rangeMode="manual_confirmed";settle=0;last="";stable=0;phase="range_settle";return true;},writable:false,configurable:false});
-  Object.defineProperty(window,"__staDailyTick",{value:tick,writable:false,configurable:false});
+  Object.defineProperty(window,"__staManualSnapshot",{value:snapshot,writable:false,configurable:false});
 })(makeCollector);
