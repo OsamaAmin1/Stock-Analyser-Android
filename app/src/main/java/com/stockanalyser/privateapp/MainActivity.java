@@ -23,7 +23,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Locale;
 
-/** R33: local UI, official login and passive daily capture. No native bridge or credential export. */
+/** R34: local UI, official login and passive daily capture. No native bridge or credential export. */
 public final class MainActivity extends Activity {
     private static final String LOCAL="file:///android_asset/home.html", SIGNIN="https://www.tradingview.com/accounts/signin/", ACCOUNT_HOME="https://www.tradingview.com/";
     private static final int EXPORT=307;
@@ -204,13 +204,13 @@ public final class MainActivity extends Activity {
             for(int i=Math.max(0,bars.length()-15);i<bars.length();i++){JSONObject b=bars.getJSONObject(i);out.append(date(b.getLong("time"))).append("\n").append(price(b.getDouble("open"))).append(" / ").append(price(b.getDouble("high"))).append(" / ").append(price(b.getDouble("low"))).append(" / ").append(price(b.getDouble("close"))).append(" | ").append(b.isNull("volume")?"—":String.format(Locale.US,"%.0f",b.getDouble("volume"))).append("\n");}out.append("\n");
         }
         if(!restoring){
-            x.put("requested_symbol","EGX:"+selected);x.put("captured_at_utc",Instant.now().toString());x.put("source","TradingView provider WebView observed chart response");x.put("limitations","Structured partial: completeness, final-bar closure, execution qualification and financial data are not verified. Groups are not merged.");
+            x.put("requested_symbol","EGX:"+selected);x.put("requested_history_range",HistoryPolicy.RANGE);x.put("history_coverage",HistoryPolicy.coverage(false));x.put("captured_at_utc",Instant.now().toString());x.put("source","TradingView provider WebView observed chart response");x.put("limitations","Structured partial: completeness, final-bar closure, execution qualification and financial data are not verified. Groups are not merged.");
         }else if(!("EGX:"+selected).equals(x.optString("requested_symbol"))){throw new java.io.IOException("Stored symbol mismatch");}
         exportJson=x.toString(2);phase="complete";generation++;provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);
         status.setText("Daily data captured · EGX:"+selected);detail.setText(total+" bars across "+groups.length()+" series · structured_partial\nObserved prices only; completeness and bar closure are not verified.");report.setText(out.toString());resultScroll.setVisibility(View.VISIBLE);export.setVisibility(View.VISIBLE);chooseExport.setVisibility(View.VISIBLE);back.setText("Back to stocks");CookieManager.getInstance().flush();
         if(!restoring){try{captureExport.saveLatest(ExportBytes.encode(exportJson));}catch(Exception ex){detail.append("\nLocal recovery copy could not be saved; export before leaving this screen.");}}
         if(android.os.Build.VERSION.SDK_INT<29){export.setText("Choose save location (JSON)");chooseExport.setVisibility(View.GONE);}
-        detail.append("\nJSON ready: "+ExportBytes.encode(exportJson).length+" bytes.");
+        detail.append("\nRequested history: All available daily data (automatic)\nCoverage: "+HistoryPolicy.displayCoverage(false)+"\nJSON ready: "+ExportBytes.encode(exportJson).length+" bytes.");
     }
     private void fail(String msg){phase="blocked";generation++;recoveringLogin=false;clock.removeCallbacks(poll);provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);status.setText("Acquisition not verified");detail.setText(msg+"\n"+detail.getText());exportJson="";export.setVisibility(View.GONE);chooseExport.setVisibility(View.GONE);back.setText("Back to stocks");}
     private void returnHome(){phase="idle";generation++;recoveringLogin=false;accountHelp.setVisibility(View.GONE);navEpoch++;clock.removeCallbacks(poll);provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);CookieManager.getInstance().flush();work.setVisibility(View.GONE);home.setVisibility(View.VISIBLE);}

@@ -1,4 +1,4 @@
-# Stock Analyser R33 — Android trading acquisition test
+# Stock Analyser R34 — Android trading acquisition test
 
 Stock selection → existing app WebView session check → automatic official login if required → automatic return to selected stock → observed daily interval transition → fresh selected-symbol chart response → daily series UI and JSON export. 103 approved EGX registry records; Osama Amin™. No Windows host needed for this test.
 
@@ -11,3 +11,6 @@ The official provider Email login is supported as the candidate in-app route. Go
 
 ## R33 JSON export correction
 Validated capture is stored atomically in app-private storage. Save JSON to Downloads uses MediaStore on Android 10+; choose another save location uses a persisted snapshot before opening the Android document picker, including across Activity recreation. Both paths close the output stream and verify exact bytes from the destination before reporting success. Failed pending MediaStore downloads are cleaned up. Android 8/9 use the picker. Actual device export remains pending verification. R32 acquisition and authentication scripts are unchanged.
+
+## R34 — automatic historical scope
+The requested scope is all available daily history (1D), without range selection. R33 capture behavior is preserved for regression comparison only: a stable initial chart batch is not proof of full history. R34 displays and exports the explicit partial-unverified coverage state. No additional TradingView extraction is implemented: its terms restrict automated extraction without authorization and its All chart range uses monthly bars. See https://www.tradingview.com/policies/ and https://www.tradingview.com/support/solutions/43000746464-getting-started-with-supercharts/ . A separate, unconnected EODHD documented request-path candidate uses daily bars and no date bounds. Actual source selection, credentials, entitlement and authorized full-history integration remain open. See https://eodhd.com/financial-apis/api-for-historical-data-and-volumes . No tokens or user datasets are included. Do not treat this release as full-history acquisition.
