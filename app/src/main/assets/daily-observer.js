@@ -1,4 +1,4 @@
-/* R38: manual chart interaction, passive daily observer only. */
+/* R39: one-year daily range using ordinary chart control; passive collector unchanged. */
 function makeCollector(expected){
   let seq=0,boundary=Infinity,overflow=false,fresh=0,framesSeen=0,invalid=0;
   const symbols=new Map(),series=new Map(),groups=new Map();
@@ -68,11 +68,26 @@ else (function installObserver(makeCollector){
   // Arm before the first chart request. No automated page interaction or login probe.
   collector.arm();
   function snapshot(){
-    const s=collector.snapshot(),base={framesSeen:s.framesSeen,freshRequests:s.freshRequests,invalid:s.invalid,requested_interval:"1D",manual_workflow:{release:"R38",login_user_confirmed:true,interval_user_confirmed:"1D",range_user_confirmed:"5Y",range_selection_verified:false},interval_change_verified:false};
+    const s=collector.snapshot(),base={framesSeen:s.framesSeen,freshRequests:s.freshRequests,invalid:s.invalid,requested_interval:"1D",acquisition_experiment:{release:"R39",target_range:"1Y",target_interval:"1D",range_selection_verified:false,session_verified:false},interval_change_verified:false};
     if(s.overflow)return {...base,status:"capture_limit_reached"};
     if(s.invalid!==0)return {...base,status:"invalid_daily_rows"};
     if(!s.freshRequests||!s.groups.length)return {...base,status:"no_observed_daily_data"};
     return {...base,status:"structured_partial",fresh_response_detected:true,groups:s.groups};
   }
+  // Only visible, unambiguous, user-facing controls; no private chart APIs or direct requests.
+  let opened=false,clicked=false;
+  const visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility==="visible"&&!e.closest("[hidden],[aria-hidden=true],[inert]");
+  const enabled=e=>visible(e)&&!e.disabled&&e.getAttribute("aria-disabled")!=="true";
+  const labels=e=>[e.getAttribute("aria-label"),e.getAttribute("title"),e.getAttribute("data-tooltip"),e.innerText].filter(Boolean).map(s=>String(s).trim().replace(/\s+/g," "));
+  const exact=(sel,re)=>[...document.querySelectorAll(sel)].filter(e=>enabled(e)&&labels(e).some(s=>re.test(s)));
+  function range(){
+    if(clicked)return "preset_attempted";
+    const opts=exact('button,[role=button],[role=menuitem],[role=menuitemradio],[role=option]',/^1 year in 1 day intervals$/i);
+    if(opts.length===1){clicked=true;opts[0].click();return "preset_attempted";}
+    if(opts.length>1)return "ambiguous";
+    if(!opened){const b=exact('button,[role=button]',/^date range$/i);if(b.length===1){opened=true;b[0].click();return "menu_opened";}if(b.length>1)return "ambiguous";}
+    return "waiting";
+  }
+  Object.defineProperty(window,"__staOneYearRange",{value:range,writable:false,configurable:false});
   Object.defineProperty(window,"__staManualSnapshot",{value:snapshot,writable:false,configurable:false});
 })(makeCollector);
