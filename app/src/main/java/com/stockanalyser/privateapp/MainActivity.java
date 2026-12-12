@@ -23,7 +23,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Locale;
 
-/** R32: local UI, official login and passive daily capture. No native bridge or credential export. */
+/** R33: local UI, official login and passive daily capture. No native bridge or credential export. */
 public final class MainActivity extends Activity {
     private static final String LOCAL="file:///android_asset/home.html", SIGNIN="https://www.tradingview.com/accounts/signin/", ACCOUNT_HOME="https://www.tradingview.com/";
     private static final int EXPORT=307;
@@ -32,7 +32,7 @@ public final class MainActivity extends Activity {
     private LinearLayout work;
     private TextView status,detail,report;
     private ScrollView resultScroll;
-    private Button back,export;
+    private Button back,export,chooseExport; private CaptureExport captureExport; private boolean exportBusy;
     private String selected="",chartUrl="",probe="",phase="idle",exportJson="";
     private JSONObject registry;
     private long deadline,navEpoch,generation,phaseStarted,probeStarted; private int probes; private boolean triedLogin,sessionVerified; private int externalLoginBlocks; private boolean recoveringLogin; private Button accountHelp; private String lastAuth="not_checked";
@@ -50,6 +50,7 @@ public final class MainActivity extends Activity {
     private boolean active(){return phase.equals("checking")||phase.equals("login")||phase.equals("rechecking")||phase.equals("capture");}
     private boolean chart(String url){if(!allowed(url))return false;Uri u=Uri.parse(url);return u.getPath()!=null&&u.getPath().startsWith("/chart/")&&("EGX:"+selected).equals(u.getQueryParameter("symbol"));}
     @Override public void onCreate(Bundle state){super.onCreate(state);
+        captureExport=new CaptureExport(this);
         String script;
         try{registry=new JSONObject(asset("registry.json"));probe=asset("auth-probe.js");script=asset("daily-observer.js");}
         catch(Exception e){TextView err=new TextView(this);err.setText("Bundled acquisition assets unavailable");setContentView(err);return;}
@@ -61,11 +62,13 @@ public final class MainActivity extends Activity {
         status=text("",19);work.addView(status);detail=text("",14);work.addView(detail);
         provider=new WebView(this);configure(provider,false);work.addView(provider,new LinearLayout.LayoutParams(-1,0,1));
         resultScroll=new ScrollView(this);report=text("",14);report.setTextIsSelectable(true);resultScroll.addView(report);work.addView(resultScroll,new LinearLayout.LayoutParams(-1,0,1));resultScroll.setVisibility(View.GONE);
-        export=new Button(this);export.setText("Export captured daily data (JSON)");export.setVisibility(View.GONE);work.addView(export);
-        export.setOnClickListener(v->{if(exportJson.isEmpty())return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,selected+"_1D_capture.json");startActivityForResult(i,EXPORT);});
+        export=new Button(this);export.setText("Save JSON to Downloads");export.setVisibility(View.GONE);work.addView(export);
+        export.setOnClickListener(v->{if(android.os.Build.VERSION.SDK_INT>=29)saveDownloads();else chooseDestination();});
+        chooseExport=new Button(this);chooseExport.setText("Choose another save location");chooseExport.setVisibility(View.GONE);work.addView(chooseExport);
+        chooseExport.setOnClickListener(v->chooseDestination());
         accountHelp=new Button(this);accountHelp.setText("How to enable TradingView email login");accountHelp.setVisibility(View.GONE);work.addView(accountHelp);
         accountHelp.setOnClickListener(v->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.tradingview.com/support/solutions/43000599943-i-want-to-log-in-with-my-email-username-and-password-how-can-i-do-that/")));}catch(Exception e){Toast.makeText(this,"Open TradingView Help in your browser",Toast.LENGTH_LONG).show();}});
-        back=new Button(this);back.setText("Cancel / back to stocks");work.addView(back);back.setOnClickListener(v->returnHome());
+        back=new Button(this);back.setText("Cancel / back to stocks");work.addView(back);back.setOnClickListener(v->{if(!exportBusy)returnHome();});
         observerSupported=WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
         if(observerSupported){try{WebViewCompat.addDocumentStartJavaScript(provider,script,new java.util.HashSet<>(java.util.Arrays.asList("https://www.tradingview.com","https://tradingview.com")));}catch(Exception e){observerSupported=false;}}
         provider.setWebViewClient(new WebViewClient(){
@@ -80,13 +83,22 @@ public final class MainActivity extends Activity {
         });
         CookieManager.getInstance().setAcceptCookie(true);CookieManager.getInstance().setAcceptThirdPartyCookies(provider,false);
         work.setVisibility(View.GONE);home.loadUrl(LOCAL);
+        if(state!=null&&state.getBoolean("completed_capture")){
+            try{
+                JSONObject saved=new JSONObject(new String(captureExport.readLatest(),StandardCharsets.UTF_8));
+                String sym=state.getString("captured_symbol","");
+                if(registry.has(sym)&&("EGX:"+sym).equals(saved.optString("requested_symbol"))){
+                    selected=sym;home.setVisibility(View.GONE);work.setVisibility(View.VISIBLE);provider.setVisibility(View.GONE);accept(saved,true);
+                }
+            }catch(Exception ex){Toast.makeText(this,"Could not restore saved capture. Acquire again.",Toast.LENGTH_LONG).show();}
+        }
     }
     private TextView text(String val,int sp){TextView t=new TextView(this);t.setText(val);t.setTextSize(sp);t.setTextColor(Color.rgb(23,37,54));t.setPadding(18,12,18,12);return t;}
     private void configure(WebView w,boolean local){WebSettings s=w.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(!local);s.setAllowContentAccess(false);s.setAllowFileAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setJavaScriptCanOpenWindowsAutomatically(false);s.setSupportMultipleWindows(false);s.setSafeBrowsingEnabled(true);}
     private void begin(String sym){
         chartUrl=registry.optString(sym,"");if(!allowed(chartUrl)||!("EGX:"+sym).equals(Uri.parse(chartUrl).getQueryParameter("symbol")))return;
         selected=sym;generation++;navEpoch++;loaded=false;probing=false;phase="checking";exportJson="";triedLogin=false;sessionVerified=false;externalLoginBlocks=0;recoveringLogin=false;accountHelp.setVisibility(View.GONE);probes=0;lastAuth="not_checked";phaseStarted=SystemClock.elapsedRealtime();
-        home.setVisibility(View.GONE);work.setVisibility(View.VISIBLE);provider.setVisibility(View.VISIBLE);resultScroll.setVisibility(View.GONE);export.setVisibility(View.GONE);
+        home.setVisibility(View.GONE);work.setVisibility(View.VISIBLE);provider.setVisibility(View.VISIBLE);resultScroll.setVisibility(View.GONE);export.setVisibility(View.GONE);chooseExport.setVisibility(View.GONE);
         back.setText("Cancel / back to stocks");status.setText("Checking saved session · EGX:"+sym);
         detail.setText("The app reuses its own saved TradingView session first. No Chrome cookies or passwords are copied.");
         if(!observerSupported){fail("This Android System WebView does not support document-start observation. Update it and retry.");return;}
@@ -173,7 +185,8 @@ public final class MainActivity extends Activity {
     }
     private String date(long time){return Instant.ofEpochSecond(time).atZone(ZoneOffset.UTC).toLocalDate().toString();}
     private String price(double x){return String.format(Locale.US,"%.2f",x);}
-    private void accept(JSONObject x)throws Exception{
+    private void accept(JSONObject x)throws Exception{accept(x,false);}
+    private void accept(JSONObject x,boolean restoring)throws Exception{
         if(!x.optBoolean("interval_change_verified")||!x.optBoolean("fresh_response_detected")||!"1D".equals(x.optString("requested_interval"))||x.optInt("freshRequests")<=0||x.optInt("invalid")!=0){fail("Daily evidence flags are incomplete.");return;}
         JSONArray groups=x.getJSONArray("groups");if(groups.length()==0||groups.length()>20){fail("Missing or ambiguous series groups.");return;}
         StringBuilder out=new StringBuilder();int total=0;
@@ -190,15 +203,74 @@ public final class MainActivity extends Activity {
             out.append("SERIES ").append(k+1).append(" · ").append(sym).append(" · 1D\n").append(bars.length()).append(" bars · ").append(date(first.getLong("time"))).append(" → ").append(date(last.getLong("time"))).append("\nLatest close: ").append(price(last.getDouble("close"))).append(" ").append(group.optString("currency","unspecified")).append("\nAdjustment: ").append(group.optString("adjustment","unspecified")).append(" · Session: ").append(group.optString("session","unspecified")).append("\nMissing volume: ").append(missing).append("\n\nDate | O / H / L / C | Volume\n");
             for(int i=Math.max(0,bars.length()-15);i<bars.length();i++){JSONObject b=bars.getJSONObject(i);out.append(date(b.getLong("time"))).append("\n").append(price(b.getDouble("open"))).append(" / ").append(price(b.getDouble("high"))).append(" / ").append(price(b.getDouble("low"))).append(" / ").append(price(b.getDouble("close"))).append(" | ").append(b.isNull("volume")?"—":String.format(Locale.US,"%.0f",b.getDouble("volume"))).append("\n");}out.append("\n");
         }
-        x.put("requested_symbol","EGX:"+selected);x.put("captured_at_utc",Instant.now().toString());x.put("source","TradingView provider WebView observed chart response");x.put("limitations","Structured partial: completeness, final-bar closure, execution qualification and financial data are not verified. Groups are not merged.");
+        if(!restoring){
+            x.put("requested_symbol","EGX:"+selected);x.put("captured_at_utc",Instant.now().toString());x.put("source","TradingView provider WebView observed chart response");x.put("limitations","Structured partial: completeness, final-bar closure, execution qualification and financial data are not verified. Groups are not merged.");
+        }else if(!("EGX:"+selected).equals(x.optString("requested_symbol"))){throw new java.io.IOException("Stored symbol mismatch");}
         exportJson=x.toString(2);phase="complete";generation++;provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);
-        status.setText("Daily data captured · EGX:"+selected);detail.setText(total+" bars across "+groups.length()+" series · structured_partial\nObserved prices only; completeness and bar closure are not verified.");report.setText(out.toString());resultScroll.setVisibility(View.VISIBLE);export.setVisibility(View.VISIBLE);back.setText("Back to stocks");CookieManager.getInstance().flush();
+        status.setText("Daily data captured · EGX:"+selected);detail.setText(total+" bars across "+groups.length()+" series · structured_partial\nObserved prices only; completeness and bar closure are not verified.");report.setText(out.toString());resultScroll.setVisibility(View.VISIBLE);export.setVisibility(View.VISIBLE);chooseExport.setVisibility(View.VISIBLE);back.setText("Back to stocks");CookieManager.getInstance().flush();
+        if(!restoring){try{captureExport.saveLatest(ExportBytes.encode(exportJson));}catch(Exception ex){detail.append("\nLocal recovery copy could not be saved; export before leaving this screen.");}}
+        if(android.os.Build.VERSION.SDK_INT<29){export.setText("Choose save location (JSON)");chooseExport.setVisibility(View.GONE);}
+        detail.append("\nJSON ready: "+ExportBytes.encode(exportJson).length+" bytes.");
     }
-    private void fail(String msg){phase="blocked";generation++;recoveringLogin=false;clock.removeCallbacks(poll);provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);status.setText("Acquisition not verified");detail.setText(msg+"\n"+detail.getText());exportJson="";export.setVisibility(View.GONE);back.setText("Back to stocks");}
+    private void fail(String msg){phase="blocked";generation++;recoveringLogin=false;clock.removeCallbacks(poll);provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);status.setText("Acquisition not verified");detail.setText(msg+"\n"+detail.getText());exportJson="";export.setVisibility(View.GONE);chooseExport.setVisibility(View.GONE);back.setText("Back to stocks");}
     private void returnHome(){phase="idle";generation++;recoveringLogin=false;accountHelp.setVisibility(View.GONE);navEpoch++;clock.removeCallbacks(poll);provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);CookieManager.getInstance().flush();work.setVisibility(View.GONE);home.setVisibility(View.VISIBLE);}
-    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==EXPORT&&result==RESULT_OK&&data!=null&&data.getData()!=null&&!exportJson.isEmpty()){try(OutputStream o=getContentResolver().openOutputStream(data.getData())){if(o==null)throw new Exception("No output");o.write(exportJson.getBytes(StandardCharsets.UTF_8));Toast.makeText(this,"Captured series exported",Toast.LENGTH_SHORT).show();}catch(Exception e){Toast.makeText(this,"Export failed",Toast.LENGTH_LONG).show();}}}
+    private byte[] currentExport()throws Exception{
+        if(!"complete".equals(phase))throw new java.io.IOException("No completed capture");
+        byte[] bytes=ExportBytes.encode(exportJson);
+        JSONObject x=new JSONObject(new String(bytes,StandardCharsets.UTF_8));
+        if(!("EGX:"+selected).equals(x.optString("requested_symbol"))||!"structured_partial".equals(x.optString("status"))||x.getJSONArray("groups").length()==0)throw new java.io.IOException("Capture identity missing");
+        return bytes;
+    }
+    private void setExportBusy(boolean busy){
+        exportBusy=busy;export.setEnabled(!busy);chooseExport.setEnabled(!busy);back.setEnabled(!busy);
+    }
+    private void showExportMessage(String message){
+        if(isDestroyed()||isFinishing())return;
+        setExportBusy(false);
+        if("complete".equals(phase))detail.append("\n"+message);
+        else new android.app.AlertDialog.Builder(this).setTitle("Stock Analyser export").setMessage(message).setPositiveButton("OK",null).show();
+        Toast.makeText(this,message,Toast.LENGTH_LONG).show();
+    }
+    private void saveDownloads(){
+        if(exportBusy)return;
+        try{
+            final byte[] bytes=currentExport();final String name=CaptureExport.filename(selected);
+            setExportBusy(true);detail.append("\nSaving and checking JSON in Downloads…");
+            new Thread(()->{
+                try{
+                    String saved=captureExport.saveDownloads(bytes,name);
+                    runOnUiThread(()->showExportMessage("Saved and verified: Downloads/StockAnalyser/"+saved+" · "+bytes.length+" bytes"));
+                }catch(Exception ex){runOnUiThread(()->showExportMessage("Downloads save not verified. Choose another save location. Capture retained. ("+ex.getClass().getSimpleName()+")"));}
+            },"sta-json-download").start();
+        }catch(Exception ex){showExportMessage("No valid capture to export. Acquire again.");}
+    }
+    private void chooseDestination(){
+        if(exportBusy)return;
+        try{
+            byte[] bytes=currentExport();captureExport.savePending(bytes);
+            setExportBusy(true);
+            Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,CaptureExport.filename(selected));
+            startActivityForResult(i,EXPORT);
+        }catch(Exception ex){showExportMessage("Could not prepare export. Capture retained.");}
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);if(request!=EXPORT)return;
+        if(result!=RESULT_OK||data==null||data.getData()==null){captureExport.clearPending();showExportMessage("Export cancelled.");return;}
+        final Uri destination=data.getData();setExportBusy(true);
+        new Thread(()->{
+            try{
+                byte[] bytes=captureExport.readPending();
+                captureExport.writeAndVerify(destination,bytes);
+                captureExport.clearPending();
+                runOnUiThread(()->showExportMessage("JSON saved and verified · "+bytes.length+" bytes"));
+            }catch(Exception ex){runOnUiThread(()->showExportMessage("Export not verified. Saved capture retained; retry. ("+ex.getClass().getSimpleName()+")"));}
+        },"sta-json-document").start();
+    }
+    @Override protected void onSaveInstanceState(Bundle state){
+        state.putBoolean("completed_capture","complete".equals(phase)&&!exportJson.isEmpty());state.putString("captured_symbol",selected);super.onSaveInstanceState(state);
+    }
     @Override protected void onResume(){super.onResume();foreground=true;schedule();}
     @Override protected void onPause(){foreground=false;clock.removeCallbacks(poll);CookieManager.getInstance().flush();super.onPause();}
-    @Override public void onBackPressed(){if(work!=null&&work.getVisibility()==View.VISIBLE)returnHome();else super.onBackPressed();}
+    @Override public void onBackPressed(){if(exportBusy)return;if(work!=null&&work.getVisibility()==View.VISIBLE)returnHome();else super.onBackPressed();}
     @Override protected void onDestroy(){phase="idle";generation++;clock.removeCallbacksAndMessages(null);if(provider!=null)provider.destroy();if(home!=null)home.destroy();super.onDestroy();}
 }

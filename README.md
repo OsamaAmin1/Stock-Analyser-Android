@@ -1,4 +1,4 @@
-# Stock Analyser R32 — Android trading acquisition test
+# Stock Analyser R33 — Android trading acquisition test
 
 Stock selection → existing app WebView session check → automatic official login if required → automatic return to selected stock → observed daily interval transition → fresh selected-symbol chart response → daily series UI and JSON export. 103 approved EGX registry records; Osama Amin™. No Windows host needed for this test.
 
@@ -8,3 +8,6 @@ Install the verified debug APK from Actions; if a previous debug build has a dif
 
 ## R32 sign-in recovery
 The official provider Email login is supported as the candidate in-app route. Google and other cross-origin sign-in cannot be completed in the embedded browser. The app blocks external navigation, preserves the selected symbol and returns to the official login page (bounded retries). The account help button opens only the official TradingView support article in the device browser. No browser cookies are imported. Email authentication and live capture remain device qualification gates.
+
+## R33 JSON export correction
+Validated capture is stored atomically in app-private storage. Save JSON to Downloads uses MediaStore on Android 10+; choose another save location uses a persisted snapshot before opening the Android document picker, including across Activity recreation. Both paths close the output stream and verify exact bytes from the destination before reporting success. Failed pending MediaStore downloads are cleaned up. Android 8/9 use the picker. Actual device export remains pending verification. R32 acquisition and authentication scripts are unchanged.
