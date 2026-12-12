@@ -1,4 +1,4 @@
-# Stock Analyser R36 — Android trading acquisition test
+# Stock Analyser R37 — Android trading acquisition test
 
 Stock selection → existing app WebView session check → automatic official login if required → automatic return to selected stock → observed daily interval transition → fresh selected-symbol chart response → daily series UI and JSON export. 103 approved EGX registry records; Osama Amin™. No Windows host needed for this test.
 
@@ -20,3 +20,6 @@ Before reselecting daily, the app selects weekly and tries five clicks on a sing
 
 ## R36 — five-year Date Range experiment
 Use the ordinary chart Date Range control and select a uniquely labelled 5Y/5 years preset. Start on weekly to ensure a fresh daily transition; if the preset itself changes interval to daily, the collector was armed before selection. Otherwise select daily after settling. Manual fallback asks the user to select the five-year preset and confirm, then verifies daily. Only accept a fresh resolved daily series; no stale cached or weekly bars. No chart-internal APIs or direct requests. Use only with source permission. Range selection attempts/manual confirmation are not independent coverage evidence; export actual earliest/latest dates, counts and calendar span for each series. All-history goal and partial-unverified status remain unchanged. Five years is an experiment, not a permanent limit. R35 remains in Git history; its zoom fixture is retired from R36 CI. Existing collectors, data contracts, auth and export preserved.
+
+## R37 — daily before five-year range
+R36 failed device qualification. Restore R35 native baseline and passive collector; fresh daily transition first (weekly only if needed to reset), then choose the ordinary five-year Date Range preset. Keep the daily series armed during range selection to observe extensions. No automatic interval switch after range selection. If the control is unavailable or the preset changes the interval, ask the user to reproduce the successful manual D then 5Y sequence. Observe at least 12 polls and three stable signatures before accepting partial daily evidence. Compare before/after matching-series coverage; no assertion of five-year or all-history completeness. Permission, provider access and source scope unchanged. No direct requests, private API or access-control bypass. Existing locks unchanged. R35/R36 historical fixtures retained but superseded in current CI.

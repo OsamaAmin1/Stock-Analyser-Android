@@ -1,4 +1,4 @@
-/* R36: bounded five-year Date Range experiment. Passive collector unchanged. No protocol requests or credential export. */
+/* R37: daily first, then ordinary five-year chart range. Passive collector unchanged. */
 function makeCollector(expected){
   let seq=0,boundary=Infinity,overflow=false,fresh=0,framesSeen=0,invalid=0;
   const symbols=new Map(),series=new Map(),groups=new Map();
@@ -65,7 +65,7 @@ else (function installObserver(makeCollector){
   const send=Native.prototype.send;
   Native.prototype.send=function(raw){const result=send.apply(this,arguments);const id=ids.get(this);if(id&&typeof raw==="string")collector.observe(id,"out",raw);return result};
   window.WebSocket=new Proxy(Native,{construct(target,args){const ws=new target(...args);if(eligible(ws)){const id=++serial;ids.set(ws,id);ws.addEventListener("message",e=>{if(typeof e.data==="string")collector.observe(id,"in",e.data)})}return ws}});
-  let phase="initial",last="",stable=0,sequence=[],rangeMode="not_attempted",rangePolls=0,rangeSettle=0;
+  let phase="initial",last="",stable=0,sequence=[],rangeMode="not_attempted",rangePolls=0,settle=0,before=[];
   const visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility==="visible"&&!e.closest("[hidden],[aria-hidden=true]");
   const enabled=e=>visible(e)&&!e.disabled&&e.getAttribute("aria-disabled")!=="true";
   const labels=e=>[e.getAttribute("aria-label"),e.getAttribute("data-tooltip"),e.getAttribute("title"),e.innerText,e.getAttribute("data-value")].filter(Boolean);
@@ -80,53 +80,50 @@ else (function installObserver(makeCollector){
     if(opts.length===1){if(target==="1D")collector.arm();phase=target==="1W"?"wait_week":"wait_day";opts[0].click()}
     else if(![...document.querySelectorAll("[data-qa-id=interval-menu-item]")].some(visible))button.click();
   }
-  function rangeEvidence(groups){
-    return groups.map(g=>{
-      const first=g.bars[0]?.time,last=g.bars[g.bars.length-1]?.time;
-      const date=t=>Number.isFinite(t)?new Date(t*1000).toISOString().slice(0,10):null;
-      const span=Number.isFinite(first)&&Number.isFinite(last)?Math.floor((last-first)/86400):null;
-      return {symbol:g.symbol,resolution:g.resolution,first_date_utc:date(first),last_date_utc:date(last),bars:g.bars.length,span_days:span};
-    });
-  }
+  function evidence(groups){return groups.map(g=>({symbol:g.symbol,adjustment:g.adjustment,session:g.session,currency:g.currency,chart_type:g.chart_type,resolution:g.resolution,bars:g.bars.length,first_time:g.bars[0]?.time,last_time:g.bars[g.bars.length-1]?.time}));}
+  const identity=g=>JSON.stringify([g.symbol,g.adjustment,g.session,g.currency,g.chart_type,g.resolution]);
   function tick(){
-    const snap=collector.snapshot(),base={phase,framesSeen:snap.framesSeen,freshRequests:snap.freshRequests,intervalSequence:sequence,date_range_experiment:{release:"R36",target:"5Y",mode:rangeMode,range_selection_verified:false}};
+    const snap=collector.snapshot(),bars=snap.groups.reduce((n,g)=>n+g.bars.length,0),base={phase,framesSeen:snap.framesSeen,freshRequests:snap.freshRequests,intervalSequence:sequence,bars,date_range_experiment:{release:"R37",target:"5Y",order:"daily_then_range",mode:rangeMode,range_selection_verified:false,before}};
     if(snap.overflow)return {...base,status:"capture_limit_reached"};
-    // Date Range selection can temporarily hide the interval toolbar.
+    // Do not clear the armed daily series when changing the displayed range.
+    // The provider may extend the existing series instead of creating a new one.
     if(phase==="manual_range")return {...base,status:"manual_range_required"};
     if(phase==="open_range"){
-      // An already visible exact 5Y preset is also an eligible ordinary chart control.
       const opts=fiveYearOptions(),buttons=rangeButtons();
-      if(opts.length===1){collector.arm();rangeMode="automatic_preset_attempted";phase="range_settle";rangeSettle=0;opts[0].click();return {...base,status:"selecting_five_years"};}
+      if(opts.length===1){rangeMode="automatic_preset_attempted";phase="range_settle";settle=0;last="";stable=0;opts[0].click();return {...base,status:"selecting_five_years"};}
       if(opts.length===0&&buttons.length===1&&rangePolls===0)buttons[0].click();
-      if(++rangePolls>=5){collector.arm();rangeMode="manual_pending";phase="manual_range";return {...base,status:"manual_range_required"};}
+      if(++rangePolls>=5){rangeMode="manual_pending";phase="manual_range";return {...base,status:"manual_range_required"};}
       return {...base,status:"waiting_date_range"};
     }
-    if(phase==="range_settle"&&++rangeSettle<3)return {...base,status:"settling_date_range"};
     const buttons=intervalButtons();
     if(buttons.length!==1)return {...base,status:"interval_control_missing_or_ambiguous",controlCount:buttons.length};
     const button=buttons[0],current=code(label(button));
-    if(phase==="initial"){sequence=[current];phase=current==="1W"?"open_range":"choose_week"}
+    if(phase==="initial"){sequence=[current];phase=current==="1D"?"choose_week":"choose_day";}
     if(phase==="choose_week"){chooseInterval(button,"1W");return {...base,status:"switching_interval",target:"1W"};}
-    if(phase==="wait_week"){if(current==="1W"){sequence.push(current);phase="open_range"}return {...base,status:"verifying_week"};}
-    if(phase==="range_settle"){
-      if(current==="1D"){sequence.push(current);phase="collecting";return {...base,status:"verifying_daily"};}
-      phase="choose_day";
-    }
-    if(phase==="choose_day"){
-      if(current==="1D"){sequence.push(current);phase="collecting";return {...base,status:"verifying_daily"};}
-      chooseInterval(button,"1D");return {...base,status:"switching_interval",target:"1D"};
-    }
-    if(phase==="wait_day"){if(current==="1D"){sequence.push(current);phase="collecting"}return {...base,status:"verifying_daily"};}
-    if(phase==="collecting"){
+    if(phase==="wait_week"){if(current==="1W"){sequence.push(current);phase="choose_day"}return {...base,status:"verifying_week"};}
+    if(phase==="choose_day"){chooseInterval(button,"1D");return {...base,status:"switching_interval",target:"1D"};}
+    if(phase==="wait_day"){if(current==="1D"){sequence.push(current);phase="initial_daily"}return {...base,status:"verifying_daily"};}
+    if(phase==="initial_daily"){
       if(current!=="1D")return {...base,status:"interval_changed"};
-      const now=collector.snapshot(),bars=now.groups.reduce((n,g)=>n+g.bars.length,0);
-      const signature=JSON.stringify(now.groups.map(g=>[g.symbol,g.adjustment,g.session,g.currency,g.chart_type,g.bars.length,g.bars[0]?.time,g.bars[g.bars.length-1]?.time]));
+      if(bars>0&&snap.freshRequests>0&&snap.invalid===0){before=evidence(snap.groups);phase="open_range";return {...base,status:"daily_ready_for_range"};}
+      return {...base,status:"awaiting_fresh_daily_data"};
+    }
+    if(phase==="range_settle"){
+      // Never silently switch back after the preset: that would be the failed R36 order.
+      if(current!=="1D"){
+        rangeMode="manual_pending";phase="manual_range";return {...base,status:"manual_range_required"};
+      }
+      const after=evidence(snap.groups),signature=JSON.stringify(after);
       stable=bars>0&&signature===last?stable+1:0;last=signature;
-      if(stable>=2&&now.freshRequests>0&&now.invalid===0&&!now.overflow)return {...base,status:"structured_partial",requested_interval:"1D",interval_change_verified:true,fresh_response_detected:true,groups:now.groups,invalid:now.invalid,intervalSequence:sequence,date_range_experiment:{...base.date_range_experiment,observed_series:rangeEvidence(now.groups)}};
-      return {...base,status:"awaiting_fresh_daily_data",bars,invalid:now.invalid};
+      settle++;
+      const extended=after.some(g=>before.some(b=>identity(g)===identity(b)&&g.first_time<b.first_time&&g.bars>b.bars));
+      // Allow delayed range responses and mark unchanged coverage explicitly.
+      if(settle>=12&&stable>=3&&snap.freshRequests>0&&snap.invalid===0&&bars>0)
+        return {...base,status:"structured_partial",requested_interval:"1D",interval_change_verified:true,fresh_response_detected:true,groups:snap.groups,invalid:snap.invalid,date_range_experiment:{...base.date_range_experiment,observed_series:after,earlier_history_observed:extended,post_range_polls:settle}};
+      return {...base,status:"awaiting_range_daily_data",earlier_history_observed:extended};
     }
     return {...base,status:"unverified"};
   }
-  Object.defineProperty(window,"__staConfirmRange",{value:()=>{if(phase!=="manual_range")return false;rangeMode="manual_confirmed";rangeSettle=0;phase="range_settle";return true;},writable:false,configurable:false});
+  Object.defineProperty(window,"__staConfirmRange",{value:()=>{if(phase!=="manual_range")return false;rangeMode="manual_confirmed";settle=0;last="";stable=0;phase="range_settle";return true;},writable:false,configurable:false});
   Object.defineProperty(window,"__staDailyTick",{value:tick,writable:false,configurable:false});
 })(makeCollector);

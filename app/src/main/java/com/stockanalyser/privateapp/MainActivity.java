@@ -23,7 +23,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Locale;
 
-/** R36: five-year Date Range experiment before daily capture; existing session and export remain. */
+/** R37: daily interval before five-year range; R35 session and export remain. */
 public final class MainActivity extends Activity {
     private static final String LOCAL="file:///android_asset/home.html", SIGNIN="https://www.tradingview.com/accounts/signin/", ACCOUNT_HOME="https://www.tradingview.com/";
     private static final int EXPORT=307;
@@ -68,14 +68,14 @@ public final class MainActivity extends Activity {
         chooseExport.setOnClickListener(v->chooseDestination());
         accountHelp=new Button(this);accountHelp.setText("How to enable TradingView email login");accountHelp.setVisibility(View.GONE);work.addView(accountHelp);
         accountHelp.setOnClickListener(v->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.tradingview.com/support/solutions/43000599943-i-want-to-log-in-with-my-email-username-and-password-how-can-i-do-that/")));}catch(Exception e){Toast.makeText(this,"Open TradingView Help in your browser",Toast.LENGTH_LONG).show();}});
-        confirmRange=new Button(this);confirmRange.setText("5 years selected — continue to daily");confirmRange.setVisibility(View.GONE);work.addView(confirmRange);
+        confirmRange=new Button(this);confirmRange.setText("D + 5 years selected — continue");confirmRange.setVisibility(View.GONE);work.addView(confirmRange);
         confirmRange.setOnClickListener(v->{
             if(!phase.equals("capture")||!chart(provider.getUrl()))return;
             confirmRange.setEnabled(false);final long request=generation,epoch=navEpoch;
             provider.evaluateJavascript("typeof window.__staConfirmRange==='function'&&window.__staConfirmRange()",value->{
                 if(request!=generation||epoch!=navEpoch||!phase.equals("capture"))return;
                 confirmRange.setEnabled(true);
-                if("true".equals(value)){confirmRange.setVisibility(View.GONE);detail.setText("Five-year range confirmed by user. Verifying daily interval.");schedule();}
+                if("true".equals(value)){confirmRange.setVisibility(View.GONE);detail.setText("Daily interval and five-year range confirmed. Observing chart response.");schedule();}
             });
         });
         back=new Button(this);back.setText("Cancel / back to stocks");work.addView(back);back.setOnClickListener(v->{if(!exportBusy)returnHome();});
@@ -193,10 +193,10 @@ public final class MainActivity extends Activity {
             if(state.equals("manual_range_required")){
                 if(!manualRangeOffered){manualRangeOffered=true;deadline=SystemClock.elapsedRealtime()+120000;}
                 confirmRange.setVisibility(View.VISIBLE);
-                detail.setText("Open the chart Date Range menu, select 5 years (5Y), then tap 5 years selected. The app will verify and select daily automatically.");return;
+                detail.setText("Keep the chart on D (daily), then open Date Range and select 5 years. If it changes interval, manually restore D and select the range again. Tap D + 5 years selected.");return;
             }
             confirmRange.setVisibility(View.GONE);
-            if(state.equals("waiting_date_range")||state.equals("selecting_five_years")||state.equals("settling_date_range"))detail.append("\nDate Range experiment: 5 years; daily interval checked next.");
+            if(state.equals("awaiting_range_daily_data"))detail.append("\nDaily + five-year range: waiting for history response.");
             if(state.equals("structured_partial")){accept(x);return;}
             if(state.equals("capture_limit_reached")||state.equals("interval_changed")||state.equals("session_access_review_required")||state.equals("session_login_required")||state.equals("observer_unavailable"))fail("Capture stopped: "+state+". No data accepted.");
         }catch(Exception e){detail.setText("Waiting for a readable capture status. No data accepted yet.");}
@@ -229,7 +229,7 @@ public final class MainActivity extends Activity {
         if(!restoring){try{captureExport.saveLatest(ExportBytes.encode(exportJson));}catch(Exception ex){detail.append("\nLocal recovery copy could not be saved; export before leaving this screen.");}}
         if(android.os.Build.VERSION.SDK_INT<29){export.setText("Choose save location (JSON)");chooseExport.setVisibility(View.GONE);}
         JSONObject range=x.optJSONObject("date_range_experiment");
-        if(range!=null)detail.append("\nR36 five-year experiment: "+range.optString("mode")+". Actual range shown by observed series dates above; selection effect not independently verified.");
+        if(range!=null)detail.append("\nRange experiment: "+range.optString("mode")+" · earlier history observed: "+range.optBoolean("earlier_history_observed")+". Full range unverified.");
         detail.append("\nRequested history: All available daily data (automatic)\nCoverage: "+HistoryPolicy.displayCoverage(false)+"\nJSON ready: "+ExportBytes.encode(exportJson).length+" bytes.");
     }
     private void fail(String msg){confirmRange.setVisibility(View.GONE);phase="blocked";generation++;recoveringLogin=false;clock.removeCallbacks(poll);provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);status.setText("Acquisition not verified");detail.setText(msg+"\n"+detail.getText());exportJson="";export.setVisibility(View.GONE);chooseExport.setVisibility(View.GONE);back.setText("Back to stocks");}
