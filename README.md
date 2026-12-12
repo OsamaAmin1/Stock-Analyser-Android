@@ -1,4 +1,4 @@
-# Stock Analyser R34 — Android trading acquisition test
+# Stock Analyser R35 — Android trading acquisition test
 
 Stock selection → existing app WebView session check → automatic official login if required → automatic return to selected stock → observed daily interval transition → fresh selected-symbol chart response → daily series UI and JSON export. 103 approved EGX registry records; Osama Amin™. No Windows host needed for this test.
 
@@ -14,3 +14,6 @@ Validated capture is stored atomically in app-private storage. Save JSON to Down
 
 ## R34 — automatic historical scope
 The requested scope is all available daily history (1D), without range selection. R33 capture behavior is preserved for regression comparison only: a stable initial chart batch is not proof of full history. R34 displays and exports the explicit partial-unverified coverage state. No additional TradingView extraction is implemented: its terms restrict automated extraction without authorization and its All chart range uses monthly bars. See https://www.tradingview.com/policies/ and https://www.tradingview.com/support/solutions/43000746464-getting-started-with-supercharts/ . A separate, unconnected EODHD documented request-path candidate uses daily bars and no date bounds. Actual source selection, credentials, entitlement and authorized full-history integration remain open. See https://eodhd.com/financial-apis/api-for-historical-data-and-volumes . No tokens or user datasets are included. Do not treat this release as full-history acquisition.
+
+## R35 — controlled weekly zoom experiment
+Before reselecting daily, the app selects weekly and tries five clicks on a single visible enabled provider button explicitly labelled Zoom out, with the existing polling interval between attempts. If absent or ambiguous after three polls, the user can zoom the weekly chart manually and confirm. No page zoom, internal APIs, protocol requests, access-control bypass, or new provider. Use only with permission. The export records attempted clicks/manual confirmation, not a verified zoom effect. Compare ABUK count, earliest date, latest date and adjustment to R34 (300 daily bars, 2025-09-22 to 2026-12-10, splits). Stable response remains partial. Actual device behavior and full history remain unverified. Original collector, locks, authentication and byte export unchanged. No new credentials or data in this public repository.

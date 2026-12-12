@@ -2,7 +2,7 @@ plugins { id 'com.android.application' }
 android {
     namespace 'com.stockanalyser.privateapp'
     compileSdk 35
-    defaultConfig { applicationId 'com.stockanalyser.privateapp'; minSdk 26; targetSdk 35; versionCode 34; versionName '0.34-history-policy' }
+    defaultConfig { applicationId 'com.stockanalyser.privateapp'; minSdk 26; targetSdk 35; versionCode 35; versionName '0.35-zoom-experiment' }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
 

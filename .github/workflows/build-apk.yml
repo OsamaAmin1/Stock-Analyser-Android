@@ -1,4 +1,4 @@
-name: Build Stock Analyser R34 APK
+name: Build Stock Analyser R35 APK
 on:
   push:
     branches: [main]
@@ -36,6 +36,8 @@ jobs:
           java -cp build-policy-tests com.stockanalyser.privateapp.OriginPolicyTest
       - name: Run mobile daily collector tests
         run: node tests/daily-collector.test.cjs
+      - name: Run weekly zoom experiment fixtures
+        run: node tests/zoom-experiment.test.cjs
       - name: Run authentication probe fixtures
         run: node tests/auth-probe.test.cjs
       - name: Run export byte integrity tests
@@ -58,25 +60,25 @@ jobs:
           APK=app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
           mkdir -p delivery
-          cp "$APK" delivery/Stock_Analyser_R34_Debug.apk
+          cp "$APK" delivery/Stock_Analyser_R35_Debug.apk
           "$BT/apksigner" verify --verbose --print-certs "$APK" | tee delivery/signature.txt
           "$BT/zipalign" -c -P 16 -v 4 "$APK" > delivery/alignment.txt
           "$BT/aapt2" dump badging "$APK" | tee delivery/package.txt
-          grep -F "package: name='com.stockanalyser.privateapp' versionCode='34'" delivery/package.txt
+          grep -F "package: name='com.stockanalyser.privateapp' versionCode='35'" delivery/package.txt
           grep -Ex "minSdkVersion:'26'|sdkVersion:'26'" delivery/package.txt
           grep -F "targetSdkVersion:'35'" delivery/package.txt
-          (cd delivery && sha256sum Stock_Analyser_R34_Debug.apk > SHA256SUMS.txt)
+          (cd delivery && sha256sum Stock_Analyser_R35_Debug.apk > SHA256SUMS.txt)
       - name: Upload verified APK
         uses: actions/upload-artifact@v4
         with:
-          name: Stock-Analyser-R34-APK
+          name: Stock-Analyser-R35-APK
           path: delivery/
           if-no-files-found: error
       - name: Upload build diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Stock-Analyser-R34-build-diagnostics
+          name: Stock-Analyser-R35-build-diagnostics
           path: |
             build-log.txt
             app/build/reports/

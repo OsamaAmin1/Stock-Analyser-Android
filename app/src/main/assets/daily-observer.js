@@ -1,4 +1,4 @@
-/* R30 mobile passive chart observer; never sends protocol requests or exports credentials. */
+/* R35: bounded chart zoom-out experiment; passive observer unchanged. Never sends protocol requests or exports credentials. */
 function makeCollector(expected){
   let seq=0,boundary=Infinity,overflow=false,fresh=0,framesSeen=0,invalid=0;
   const symbols=new Map(),series=new Map(),groups=new Map();
@@ -66,24 +66,40 @@ else (function installObserver(makeCollector){
   Native.prototype.send=function(raw){const result=send.apply(this,arguments);const id=ids.get(this);if(id&&typeof raw==="string")collector.observe(id,"out",raw);return result};
   window.WebSocket=new Proxy(Native,{construct(target,args){const ws=new target(...args);if(eligible(ws)){const id=++serial;ids.set(ws,id);ws.addEventListener("message",e=>{if(typeof e.data==="string")collector.observe(id,"in",e.data)})}return ws}});
   let phase="initial",last="",stable=0,sequence=[];
+  const zoomTarget=5; let zoomClicks=0,zoomWait=0,zoomMode="not_attempted";
   const visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility==="visible"&&!e.closest("[hidden],[aria-hidden=true]");
   const enabled=e=>visible(e)&&!e.disabled&&e.getAttribute("aria-disabled")!=="true";
   const labels=e=>[e.getAttribute("aria-label"),e.getAttribute("data-tooltip"),e.getAttribute("title"),e.innerText,e.getAttribute("data-value")].filter(Boolean); const label=e=>labels(e).find(s=>code(s))||"";
   const code=s=>{s=String(s).trim().toLowerCase();if(["d","1d","1 day"].includes(s))return "1D";if(["w","1w","1 week"].includes(s))return "1W";return /^\d+\s+(seconds?|minutes?|hours?|days?|weeks?|months?)$/.test(s)?s:""};
+  // Only an unambiguous, visible provider control labelled Zoom out is eligible.
+  const zoomControls=()=>[...document.querySelectorAll("button,[role=button]")].filter(e=>enabled(e)&&labels(e).some(s=>/^zoom\s*out$/i.test(String(s).trim())));
   function tick(){
-    const snap=collector.snapshot(),base={phase,framesSeen:snap.framesSeen,freshRequests:snap.freshRequests,intervalSequence:sequence};
+    const snap=collector.snapshot(),base={phase,framesSeen:snap.framesSeen,freshRequests:snap.freshRequests,intervalSequence:sequence,zoom_experiment:{release:"R35",mode:zoomMode,click_attempts:zoomClicks,target_clicks:zoomTarget,zoom_effect_verified:false}};
     if(snap.overflow)return {...base,status:"capture_limit_reached"};
     const buttons=[...document.querySelectorAll("button[aria-haspopup=menu],button[data-name=header-toolbar-intervals], [data-name=header-toolbar-intervals] button, button[data-name=interval-dialog-button]")].filter(e=>enabled(e)&&code(label(e)));
     if(buttons.length!==1)return {...base,status:"interval_control_missing_or_ambiguous",controlCount:buttons.length};
     const button=buttons[0],current=code(label(button));
-    if(phase==="initial"){sequence=[current];phase=current==="1D"?"choose_week":"choose_day"}
+    if(phase==="initial"){sequence=[current];phase=current==="1W"?"zoom_week":"choose_week"}
     if(phase==="choose_week"||phase==="choose_day"){
       const target=phase==="choose_week"?"1W":"1D";
+      if(target==="1D"&&current!=="1W")return {...base,status:"interval_changed"};
       const opts=[...document.querySelectorAll("[data-qa-id=interval-menu-item][data-role=menuitem], [role=menuitem], [role=menuitemradio], [role=option]")].filter(e=>enabled(e)&&(e.getAttribute("data-value")===target||code(label(e))===target));
       if(opts.length===1){if(target==="1D")collector.arm();phase=target==="1W"?"wait_week":"wait_day";opts[0].click()}else if(![...document.querySelectorAll("[data-qa-id=interval-menu-item]")].some(visible))button.click();
       return {...base,status:"switching_interval",target};
     }
-    if(phase==="wait_week"){if(current==="1W"){sequence.push(current);phase="choose_day"}return {...base,status:"verifying_week"}}
+    if(phase==="wait_week"){if(current==="1W"){sequence.push(current);phase="zoom_week"}return {...base,status:"verifying_week"}}
+    if(phase==="zoom_week"){
+      if(current!=="1W")return {...base,status:"interval_changed"};
+      if(zoomClicks>=zoomTarget){zoomMode="automatic_control_attempted";phase="choose_day";return {...base,status:"zoom_attempt_complete"};}
+      const controls=zoomControls();
+      if(controls.length===1){zoomWait=0;zoomClicks++;controls[0].click();return {...base,status:"zooming_out",zoom_attempts:zoomClicks};}
+      if(++zoomWait>=3){phase="manual_zoom";zoomMode="manual_pending";return {...base,status:"manual_zoom_required"};}
+      return {...base,status:"waiting_zoom_control"};
+    }
+    if(phase==="manual_zoom"){
+      if(current!=="1W")return {...base,status:"interval_changed"};
+      return {...base,status:"manual_zoom_required"};
+    }
     if(phase==="wait_day"){if(current==="1D"){sequence.push(current);phase="collecting"}return {...base,status:"verifying_daily"}}
     if(phase==="collecting"){
       if(current!=="1D")return {...base,status:"interval_changed"};
@@ -95,5 +111,6 @@ else (function installObserver(makeCollector){
     }
     return {...base,status:"unverified"};
   }
+  Object.defineProperty(window,"__staConfirmZoom",{value:()=>{if(phase!=="manual_zoom")return false;zoomMode="manual_confirmed";phase="choose_day";return true;},writable:false,configurable:false});
   Object.defineProperty(window,"__staDailyTick",{value:tick,writable:false,configurable:false});
 })(makeCollector);
