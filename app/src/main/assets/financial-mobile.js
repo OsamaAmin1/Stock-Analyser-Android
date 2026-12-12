@@ -1,4 +1,4 @@
-// R39 mobile adaptation of recovered R24 acquisition_r4/adapters/financial_structure.js.
+// R40 mobile adaptation of recovered R24 acquisition_r4/adapters/financial_structure.js.
 // Visible, structurally aligned statement cells only; no hidden values, no accounting admission.
 // Separate candidate: not a replacement or re-lock of the desktop parser.
 (function(category){
@@ -19,21 +19,22 @@
  const selected=e=>["aria-selected","aria-checked","aria-pressed"].some(a=>e.getAttribute(a)==="true")||e.getAttribute("data-state")==="active";
  function earningsHeading(t){let a=t;for(let i=0;i<9&&a;i++,a=a.parentElement){for(let p=a.previousElementSibling;p;p=p.previousElementSibling){if(!pref(p,"heading"))continue;const label=meta(unique(own(p,"title")));if(!/^(EPS|Revenue)$/i.test(label))return null;const cs=[...p.querySelectorAll('[role=radio],[role=tab],button')].filter(e=>vis(e)&&selected(e)&&/^(Annual|Quarterly)$/i.test(meta(e)));return {section:"earnings-"+label.toLowerCase(),selected_period:cs.length===1?meta(cs[0]):null}}}return null}
  function header(t){const hh=[];for(const v of desc(t,"values")){if(!inside(v,t)||v.closest("[data-name]")||!vis(v))continue;const cells=own(v,"container");if(cells.length<2||cells.length>150)continue;if(![...v.parentElement.querySelectorAll("span,div")].some(x=>meta(x)==="Metrics"&&vis(x)))continue;const pp=cells.map(c=>{const w=unique(own(c,"wrap"));return {label:meta(unique(own(w,"value"))||unique(w?[...w.children].filter(x=>x.tagName==="BUTTON"):[])),reporting_period:meta(unique(own(w,"subvalue")))}});if(pp.some(p=>!period(p))||new Set(pp.map(p=>JSON.stringify(p))).size!==pp.length)continue;hh.push({v,pp})}return hh}
- const candidates=[...document.querySelectorAll('[class*="tableWrap-"],[class*="table-"]')].filter(t=>bounds(t)&&vis(t)&&t.querySelector("[data-name]")&&t.closest('main,[role=main],.js-financials-block-init-ssr'));
- const tables=[],diagnostics={candidate_tables:candidates.length,rejected_tables:0,rejected_rows:0,limit_reached:candidates.length>20};
- for(const t of candidates.slice(0,20)){
-  const hh=header(t);if(hh.length!==1){diagnostics.rejected_tables++;continue}
+ const candidates=[...document.querySelectorAll('[class*="tableWrap-"],[class*="table-"]')].filter(t=>bounds(t)&&!absent(t)&&t.querySelector("[data-name]")&&t.closest('main,[role=main],.js-financials-block-init-ssr'));
+ const tables=[],diagnostics={candidate_tables:candidates.length,rejected_tables:[],rejected_rows:[],limit_reached:candidates.length>20};
+ for(const [ti,t] of candidates.slice(0,20).entries()){
+  if(!rendered(t)&&!desc(t,"value").some(shown)){diagnostics.rejected_tables.push({index:ti,reason:"TABLE_NOT_RENDERED"});continue;}
+  const hh=header(t);if(hh.length!==1){diagnostics.rejected_tables.push({index:ti,reason:"HEADER_MISSING_OR_AMBIGUOUS",header_candidates:hh.length});continue}
   const {v:h,pp:periods}=hh[0],shared=[...h.classList].filter(c=>c.startsWith("values-"));
   const currency=[...new Set(desc(h.parentElement,"description").filter(vis).map(meta).filter(x=>/^Currency: [A-Z]{3}$/.test(x)))];
   const dividend=category==="dividends"&&[...t.querySelectorAll("[data-name]")].some(r=>/^(Dividends per share \(FY\)|Dividend yield \(FY\) %|Payout ratio \(FY\) %)$/i.test(clean(r.getAttribute("data-name"))));
   const eh=pref(t,"tableWrap")||dividend?null:earningsHeading(t);
-  if(!pref(t,"tableWrap")&&!eh&&!dividend){diagnostics.rejected_tables++;continue}
-  const rr=[...t.querySelectorAll("[data-name]")].filter(r=>inside(r,t)&&(rendered(r)||vis(r)&&desc(r,"value").some(shown)));if(rr.length>500)diagnostics.limit_reached=true;
+  if(!pref(t,"tableWrap")&&!eh&&!dividend){diagnostics.rejected_tables.push({index:ti,reason:"EARNINGS_SECTION_UNRESOLVED"});continue}
+  const rr=[...t.querySelectorAll("[data-name]")].filter(r=>inside(r,t)&&(rendered(r)||!absent(r)&&(desc(r,"value").some(shown)||desc(r,"titleText").some(shown)||desc(r,"lockButton").some(rendered))));if(rr.length>500)diagnostics.limit_reached=true;
   let rejected=0;const rows=[];
   for(const row of rr.slice(0,500)){
    const metric=clean(row.getAttribute("data-name")),vv=own(row,"values").filter(v=>vis(v)&&shared.some(c=>v.classList.contains(c))),cs=vv.length===1?own(vv[0],"container"):[];
-   if(!metric||cs.length!==periods.length){rejected++;diagnostics.rejected_rows++;continue}
-   const cells=cs.map((c,i)=>{const base={column_index:i,period:periods[i].label,reporting_period:periods[i].reporting_period,raw_value:null,raw_change:null,status:"UNAVAILABLE",display_number:null};if(locked(c))return {...base,status:"LOCKED"};if(!vis(c))return base;const w=unique(own(c,"wrap"));if(!vis(w))return base;const v=text(unique(own(w,"value").filter(shown)));if(!v||/^(?:—|–|-|N\/A)$/i.test(v))return {...base,raw_value:v,status:"MISSING"};const number=num(v);if(!number)return {...base,raw_value:v,status:"UNRECOGNIZED_FORMAT"};const change=text(unique(own(w,"change").filter(shown)));return {...base,raw_value:v,raw_change:/^[+−-]?(?:\d+(?:\.\d+)?)%$/.test(change)?change:null,status:"DISPLAYED",display_number:number}});
+   if(!metric||cs.length!==periods.length){rejected++;diagnostics.rejected_rows.push({table_index:ti,reason:"ROW_HEADER_ALIGNMENT",expected:periods.length,actual:cs.length});continue}
+   const cells=cs.map((c,i)=>{const base={column_index:i,period:periods[i].label,reporting_period:periods[i].reporting_period,raw_value:null,raw_change:null,status:"UNAVAILABLE",display_number:null};if(locked(c))return {...base,status:"LOCKED"};if(!vis(c))return base;const w=unique(own(c,"wrap"));if(!vis(w))return base;const v=text(unique(own(w,"value").filter(shown)));if(!unique(own(w,"value").filter(shown)))return base;if(!v||/^(?:—|–|-|N\/A)$/i.test(v))return {...base,raw_value:v,status:"MISSING"};const number=num(v);if(!number)return {...base,raw_value:v,status:"UNRECOGNIZED_FORMAT"};const change=text(unique(own(w,"change").filter(shown)));return {...base,raw_value:v,raw_change:/^[+−-]?(?:\d+(?:\.\d+)?)%$/.test(change)?change:null,status:"DISPLAYED",display_number:number}});
    rows.push({metric,metric_role:eh?({Reported:"REPORTED",Estimate:"ESTIMATE",Surprise:"SURPRISE"}[metric]||"UNCLASSIFIED"):"STATEMENT_METRIC",cells});
   }
   if(rows.length)tables.push({kind:eh?"direct_css_earnings":"direct_css_statement",section:eh?eh.section:dividend?"dividend-metrics":"statement",selected_period:eh?.selected_period??null,currency_label:currency.length===1?currency[0]:null,periods,rows,rejected_row_count:rejected,coverage_claim:"none",authorization:"NONE"});

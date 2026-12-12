@@ -1,4 +1,4 @@
-/* R39: one-year daily range using ordinary chart control; passive collector unchanged. */
+/* R40: accept observed one-year span before attempting ordinary chart range; passive collector unchanged. */
 function makeCollector(expected){
   let seq=0,boundary=Infinity,overflow=false,fresh=0,framesSeen=0,invalid=0;
   const symbols=new Map(),series=new Map(),groups=new Map();
@@ -68,7 +68,7 @@ else (function installObserver(makeCollector){
   // Arm before the first chart request. No automated page interaction or login probe.
   collector.arm();
   function snapshot(){
-    const s=collector.snapshot(),base={framesSeen:s.framesSeen,freshRequests:s.freshRequests,invalid:s.invalid,requested_interval:"1D",acquisition_experiment:{release:"R39",target_range:"1Y",target_interval:"1D",range_selection_verified:false,session_verified:false},interval_change_verified:false};
+    const s=collector.snapshot(),base={framesSeen:s.framesSeen,freshRequests:s.freshRequests,invalid:s.invalid,requested_interval:"1D",acquisition_experiment:{release:"R40",target_range:"1Y",target_interval:"1D",range_selection_verified:false,session_verified:false},interval_change_verified:false};
     if(s.overflow)return {...base,status:"capture_limit_reached"};
     if(s.invalid!==0)return {...base,status:"invalid_daily_rows"};
     if(!s.freshRequests||!s.groups.length)return {...base,status:"no_observed_daily_data"};
@@ -88,6 +88,11 @@ else (function installObserver(makeCollector){
     if(!opened){const b=exact('button,[role=button]',/^date range$/i);if(b.length===1){opened=true;b[0].click();return "menu_opened";}if(b.length>1)return "ambiguous";}
     return "waiting";
   }
+  // A date span is evidence of coverage, not proof of every exchange session.
+  function observedYear(s){
+    return s.status==="structured_partial"&&s.groups.some(g=>g.resolution==="1D"&&g.bars.length>=200&&Math.floor(g.bars[g.bars.length-1].time/86400)-Math.floor(g.bars[0].time/86400)>=365);
+  }
+  Object.defineProperty(window,"__staObservedYear",{value:observedYear,writable:false,configurable:false});
   Object.defineProperty(window,"__staOneYearRange",{value:range,writable:false,configurable:false});
   Object.defineProperty(window,"__staManualSnapshot",{value:snapshot,writable:false,configurable:false});
 })(makeCollector);
