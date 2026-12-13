@@ -208,6 +208,17 @@ public final class MainActivity extends Activity {
     private String financialUrl(){return financialRun==null||financialRun.finished()?"":stageUrl(financialRun.stage());}
     private boolean financialActive(){return phase.equals("financial")&&financialRun!=null&&!financialRun.finished();}
     private void startFinancial(JSONObject trading){
+        // R44: record the verified chart address before financial navigation.
+        final String observedUrl=provider.getUrl();
+        try{
+            if(!chart(observedUrl))throw new IllegalStateException("chart_identity_unavailable");
+            Uri actual=Uri.parse(observedUrl);
+            JSONObject observation=new JSONObject();
+            observation.put("source_url",actual.buildUpon().clearQuery().appendQueryParameter("symbol",actual.getQueryParameter("symbol")).fragment(null).build().toString());
+            observation.put("captured_at",Instant.now().toString());
+            observation.put("source_url_basis","observed_chart_address_symbol_only");
+            trading.put("trading_observation",observation);
+        }catch(Exception ex){/* Missing provenance remains unavailable; acquisition still proceeds. */}
         tradingPending=trading;automatic=false;captureBusy=false;phase="financial";financePages=new JSONArray();supplementPages=new JSONArray();detail.setText("");
         financialMonoStart=mono();financialWallStart=Instant.now();financialRun=new FinancialRun(financialPlan,financialMonoStart);
         financialDiagnostics=new JSONObject[financialPlan.size()];stagePolls=new int[financialPlan.size()];stageErrors=new int[financialPlan.size()];

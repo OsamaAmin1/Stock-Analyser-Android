@@ -1,7 +1,7 @@
-name: Build Stock Analyser R43 APK
+name: Build Stock Analyser R44 APK
 on:
   push:
-    branches: [development/r43]
+    branches: [development/r44]
   workflow_dispatch:
 permissions:
   contents: read
@@ -63,6 +63,25 @@ jobs:
           assert changed==allowed,changed
           print('Inherited financial parsers, trading collector, destination policy, login assets and export files preserved.')
           PY
+      - name: Verify R43 acquisition lock and additive provenance
+        run: |
+          git fetch --no-tags origin 118c1aa1e626b270d8ac13b1fad6fc4cff861c12
+          python - <<'PY'
+          import subprocess
+          base='118c1aa1e626b270d8ac13b1fad6fc4cff861c12'
+          changed=set(subprocess.check_output(['git','diff','--name-only',base,'HEAD']).decode().splitlines())
+          assert changed=={'app/build.gradle','.github/workflows/build-apk.yml','app/src/main/java/com/stockanalyser/privateapp/MainActivity.java'},changed
+          host='app/src/main/java/com/stockanalyser/privateapp/MainActivity.java'
+          old=subprocess.check_output(['git','show',base+':'+host]).decode()
+          new=open(host).read()
+          start=new.index('        // R44: record the verified chart address')
+          end=new.index('        tradingPending=trading;',start)
+          assert new[:start]+new[end:]==old
+          assert new.index('final String observedUrl=provider.getUrl();',start)<new.index('nextFinancial();',start)
+          assert 'if(!chart(observedUrl))' in new[start:end] and '.clearQuery().appendQueryParameter("symbol",actual.getQueryParameter("symbol")).fragment(null)' in new[start:end]
+          assert 'trading.put("trading_observation",observation)' in new[start:end]
+          print('R43 application source preserved except additive chart provenance.')
+          PY
       - name: Run R43 lifecycle and scheduler tests
         run: |
           javac --release 17 -d build-policy-tests app/src/main/java/com/stockanalyser/privateapp/FinancialLifecycle.java app/src/main/java/com/stockanalyser/privateapp/FinancialRun.java tests/R43LifecycleTest.java
@@ -85,16 +104,16 @@ jobs:
           python /tmp/sta-r421/tests/r421-final.py
       - name: Run R43 unified browser and integration fixtures
         run: python tests/r43-unified.py
-      - name: Archive exact R43 source
+      - name: Archive exact R44 source
         run: |
-          git archive --format=zip --prefix=Stock-Analyser-R43/ --output=R43-Android-Source.zip HEAD
-          sha256sum R43-Android-Source.zip > R43-SOURCE-SHA256.txt
+          git archive --format=zip --prefix=Stock-Analyser-R44/ --output=R44-Android-Source.zip HEAD
+          sha256sum R44-Android-Source.zip > R44-SOURCE-SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: R43-exact-source
+          name: R44-exact-source
           path: |
-            R43-Android-Source.zip
-            R43-SOURCE-SHA256.txt
+            R44-Android-Source.zip
+            R44-SOURCE-SHA256.txt
       - name: Compile and lint Android app
         run: |
           set -o pipefail
@@ -107,25 +126,25 @@ jobs:
           APK=app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
           mkdir -p delivery
-          cp "$APK" delivery/Stock_Analyser_R43_Debug.apk
+          cp "$APK" delivery/Stock_Analyser_R44_Debug.apk
           "$BT/apksigner" verify --verbose --print-certs "$APK" | tee delivery/signature.txt
           "$BT/zipalign" -c -P 16 -v 4 "$APK" > delivery/alignment.txt
           "$BT/aapt2" dump badging "$APK" | tee delivery/package.txt
-          grep -F "package: name='com.stockanalyser.privateapp' versionCode='49'" delivery/package.txt
+          grep -F "package: name='com.stockanalyser.privateapp' versionCode='50'" delivery/package.txt
           grep -Ex "minSdkVersion:'26'|sdkVersion:'26'" delivery/package.txt
           grep -F "targetSdkVersion:'35'" delivery/package.txt
-          (cd delivery && sha256sum Stock_Analyser_R43_Debug.apk > SHA256SUMS.txt)
+          (cd delivery && sha256sum Stock_Analyser_R44_Debug.apk > SHA256SUMS.txt)
       - name: Upload verified APK
         uses: actions/upload-artifact@v4
         with:
-          name: Stock-Analyser-R43-APK
+          name: Stock-Analyser-R44-APK
           path: delivery/
           if-no-files-found: error
       - name: Upload build diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Stock-Analyser-R43-build-diagnostics
+          name: Stock-Analyser-R44-build-diagnostics
           path: |
             build-log.txt
             app/build/reports/
