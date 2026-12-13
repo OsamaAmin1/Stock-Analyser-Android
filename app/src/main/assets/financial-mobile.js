@@ -108,27 +108,63 @@
  const heading=leaves.filter(e=>/^Dividend payout history$/i.test(text(e)));diag.history_heading_count=heading.length;
  const events=[];const seen=new Set();
  const accept=vs=>{if(vs.length!==5||!date.test(vs[0])||!vs.slice(1,3).every(v=>date.test(v)||missing.test(v))||!(number.test(vs[3])||missing.test(vs[3]))||!((/^(Annual|Quarterly|Monthly|Semiannual|Semi-annual|Special|Other|Irregular|One-time|Biannual|Interim|Final)$/i.test(vs[4])||/^[A-Za-z][A-Za-z -]{0,39}$/.test(vs[4]))||missing.test(vs[4]))){diag.event_rejections++;return;}const k=JSON.stringify(vs);if(seen.has(k)){diag.identical_event_observations=(diag.identical_event_observations||0)+1;return;}seen.add(k);events.push({ex_dividend_date:vs[0],record_date:vs[1],payment_date:vs[2],amount_display:vs[3],frequency:vs[4],precision:'DISPLAY_ONLY',authorization:'NONE'});};
- if(heading.length===1){const h=heading[0],hy=box(h).bottom;
-  // Native / ARIA table only if exactly the five observed headers exist.
-  for(const t of roots.flatMap(s=>[...s.querySelectorAll('table,[role=table],[role=grid]')])){if(!vis(t)||box(t).top<hy-5)continue;const rows=[...t.querySelectorAll('tr,[role=row]')].slice(0,501).filter(vis);let active=false;for(const r of rows){if(r.closest('table,[role=table],[role=grid]')!==t)continue;const cc=[...r.querySelectorAll('td,th,[role=cell],[role=columnheader],[role=gridcell]')].filter(c=>ok(c)&&c.closest('tr,[role=row]')===r);const v=cc.map(text);if(v.join('|').toLowerCase()===fields.join('|').toLowerCase()){active=true;continue;}if(active){diag.event_candidates++;accept(v);}}}
-  // Live COMI history uses a five-cell header and repeated five-cell sibling rows.
-  // Find exact header content, accept only aligned siblings under the same parent.
-  const structuralHeaders=all.filter(e=>e.children.length===5&&[...e.children].map(c=>clean(c.textContent)).join('|').toLowerCase()===fields.join('|').toLowerCase()&&vis(e)&&[...e.children].every(ok)&&box(e).top>=hy-5);
-  if(events.length===0&&structuralHeaders.length===1){const hd=structuralHeaders[0];for(let r=hd.nextElementSibling,i=0;r&&i<500;r=r.nextElementSibling,i++){if(!vis(r)||r.children.length!==5||r.querySelector('[class*="lockButton-"],[title*="Upgrade to get full access"]'))continue;const cc=[...r.children];if(!cc.every(ok))continue;const vs=cc.map(text);if(!date.test(vs[0]))continue;diag.event_candidates++;accept(vs);} }
+ diag.history_parser_revision='R41C.2';diag.history_methods={native:0,structural:0,geometry:0};diag.history_row_scan_limit=false;
+ if(heading.length===1){
+  const h=heading[0],hy=box(h).bottom,fieldKey=fields.join('|').toLowerCase();
+  const following=(a,b)=>!!(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING);
+  const restriction='[class*="lockButton-"],[title*="Upgrade to get full access"],[aria-label*="Upgrade to get full access"]';
+  const historyRoot=roots.find(s=>s.contains(h));
+  const structuralHeaders=all.filter(e=>historyRoot?.contains(e)&&e.children.length===5&&[...e.children].map(c=>clean(c.textContent)).join('|').toLowerCase()===fieldKey&&vis(e)&&[...e.children].every(ok)&&following(h,e)&&box(e).top>=hy-5);
   diag.structural_history_headers=structuralHeaders.length;
-  // CSS layout: locate a unique rendered header band, then align leaf text in its bounded enclosing history region.
-  const headerSets=fields.map(f=>leaves.filter(e=>text(e).toLowerCase()===f.toLowerCase()&&box(e).top>=hy-5));
+  const headerSets=fields.map(f=>leaves.filter(e=>historyRoot?.contains(e)&&text(e).toLowerCase()===f.toLowerCase()&&following(h,e)&&box(e).top>=hy-5));
   const bands=headerSets[0].map(e=>{const y=box(e).top;return headerSets.map(a=>a.filter(x=>Math.abs(box(x).top-y)<=10))}).filter(a=>a.every(x=>x.length===1)).map(a=>a.map(x=>x[0]));
-  if(events.length===0&&bands.length===1){const hs=bands[0],rs=hs.map(box);let area=hs[0].parentElement;while(area&&!hs.every(e=>area.contains(e)))area=area.parentElement;
-   // Climb only until there are dated records; stop before leaving the history section.
-   for(let i=0;area&&i<6&&roots.some(s=>s.contains(area));i++,area=area.parentElement){const nodes=leaves.filter(e=>area.contains(e)&&box(e).top>Math.max(...rs.map(r=>r.bottom))+1).slice(0,2500);if(!nodes.some(e=>date.test(text(e))))continue;
-    const groups=[];for(const e of nodes){const r=box(e),v=text(e);if(!(date.test(v)||number.test(v)||missing.test(v)||/^(Annual|Quarterly|Monthly|Semiannual|Semi-annual|Special|Other|Irregular|One-time|Biannual|Interim|Final)$/i.test(v)))continue;let g=groups.find(g=>Math.abs(g.y-r.top)<=8);if(!g){g={y:r.top,cells:[]};groups.push(g)}g.cells.push({v,r});}
-    for(const g of groups){if(!g.cells.some(c=>date.test(c.v)))continue;const slots=fields.map(()=>[]);for(const c of g.cells){const distances=rs.map(r=>Math.min(Math.abs(r.left-c.r.left),Math.abs(r.right-c.r.right)));const i=distances.indexOf(Math.min(...distances));const spacing=Math.min(i?rs[i].left-rs[i-1].left:Infinity,i<4?rs[i+1].left-rs[i].left:Infinity);if(distances[i]<=Math.min(100,spacing*.42))slots[i].push(c.v);}
-     diag.event_candidates++;if(slots.every(a=>a.length===1))accept(slots.map(a=>a[0]));else diag.event_rejections++;}
-    break;
+  diag.geometry_header_bands=bands.length;
+  const covered=new Set();
+  const common=es=>{let r=es[0];while(r&&!es.every(e=>r.contains(e)))r=r.parentElement;return r;};
+  const nativeHeaders=historyRoot?[...historyRoot.querySelectorAll('tr,[role=row]')].filter(r=>vis(r)&&following(h,r)&&[...r.querySelectorAll('td,th,[role=cell],[role=columnheader],[role=gridcell]')].filter(c=>ok(c)&&c.closest('tr,[role=row]')===r).map(text).join('|').toLowerCase()===fieldKey):[];
+  diag.native_history_headers=nativeHeaders.length;
+  // Multiple distinct header sets are ambiguous. A native header may also be the structural or geometry header.
+  let anchor=nativeHeaders.length===1?nativeHeaders[0]:structuralHeaders.length===1?structuralHeaders[0]:bands.length===1?common(bands[0]):null;
+  if(nativeHeaders.length>1||structuralHeaders.length>1||bands.length>1||!anchor||!historyRoot?.contains(anchor)||anchor.contains(h)){diag.history_scope='header_unresolved';}
+  else{
+   const compatible=x=>!x||anchor.contains(x)||x.contains(anchor);
+   if(!compatible(structuralHeaders[0])||!compatible(nativeHeaders[0])||!(bands.length===0||bands[0].every(e=>anchor.contains(e)))){diag.history_scope='header_conflict';}
+   else{
+    // Search the whole uniquely headed history region, not only the first row group.
+    // Stop at the next actual section heading or financial metric wrapper.
+    const boundary=[...historyRoot.querySelectorAll('h1,h2,h3,h4,h5,h6,[role=heading],[data-name]')].find(e=>vis(e)&&following(anchor,e)&&!anchor.contains(e)&&!e.contains(anchor));
+    const inHistory=e=>historyRoot.contains(e)&&following(anchor,e)&&!anchor.contains(e)&&(!boundary||following(e,boundary)&&!e.contains(boundary))&&!e.closest(restriction)&&!e.closest('[data-name]');
+    diag.history_scope='unique_heading_and_header';diag.history_boundary=boundary?'next_section':'financial_root_end';
+    const add=(r,vs,method)=>{diag.event_candidates++;diag.history_methods[method]++;accept(vs);if(r)covered.add(r);};
+    // Native/ARIA path remains independently qualified and traverses every tbody/rowgroup.
+    if(nativeHeaders.length===1){
+     const table=nativeHeaders[0].closest('table,[role=table],[role=grid]');
+     if(table&&historyRoot.contains(table)){
+      const rows=[...table.querySelectorAll('tr,[role=row]')].filter(r=>r.closest('table,[role=table],[role=grid]')===table&&inHistory(r)&&vis(r));
+      if(rows.length>500)diag.history_row_scan_limit=true;
+      for(const r of rows.slice(0,500)){const cc=[...r.querySelectorAll('td,th,[role=cell],[role=columnheader],[role=gridcell]')].filter(c=>ok(c)&&c.closest('tr,[role=row]')===r);const vs=cc.map(text);if(date.test(vs[0]||''))add(r,vs,'native');}
+     }
+    }
+    // Read every aligned structural row, including nested/split row groups and horizontally offscreen cells.
+    if(structuralHeaders.length===1){
+     const candidates=all.filter(r=>inHistory(r)&&r.children.length===5&&!covered.has(r)&&vis(r)&&!r.querySelector(restriction));
+     if(candidates.length>500)diag.history_row_scan_limit=true;
+     for(const r of candidates.slice(0,500)){if([...covered].some(x=>x.contains(r)||r.contains(x)))continue;const cc=[...r.children];if(!cc.every(ok))continue;const vs=cc.map(text);if(!date.test(vs[0]))continue;add(r,vs,'structural');}
+    }
+    // Geometry runs even after a partial structural success; only uncovered, visible leaf rows are considered.
+    if(bands.length===1){
+     const hs=bands[0],rs=hs.map(box),bottom=Math.max(...rs.map(r=>r.bottom));
+     // Geometry is meaningful only for five distinct horizontally ordered columns.
+     if(rs.every((r,i)=>i===0||r.left>rs[i-1].left+8)){
+      const available=leaves.filter(e=>inHistory(e)&&box(e).top>bottom+1&&![...covered].some(r=>r.contains(e)));
+      if(available.length>2500)diag.history_row_scan_limit=true;
+      const groups=[];for(const e of available.slice(0,2500)){const r=box(e),v=text(e);if(!(date.test(v)||number.test(v)||missing.test(v)||/^(Annual|Quarterly|Monthly|Semiannual|Semi-annual|Special|Other|Irregular|One-time|Biannual|Interim|Final)$/i.test(v)))continue;let g=groups.find(g=>Math.abs(g.y-r.top)<=8);if(!g){g={y:r.top,cells:[]};groups.push(g)}g.cells.push({v,r,e});}
+      for(const g of groups){if(!g.cells.some(c=>date.test(c.v)))continue;const slots=fields.map(()=>[]);for(const c of g.cells){const distances=rs.map(r=>Math.min(Math.abs(r.left-c.r.left),Math.abs(r.right-c.r.right)));const i=distances.indexOf(Math.min(...distances));const spacing=Math.min(i?rs[i].left-rs[i-1].left:Infinity,i<4?rs[i+1].left-rs[i].left:Infinity);if(distances[i]<=Math.min(100,spacing*.42))slots[i].push(c.v);}
+       diag.event_candidates++;diag.history_methods.geometry++;if(slots.every(a=>a.length===1))accept(slots.map(a=>a[0]));else diag.event_rejections++;}
+     }
+    }
    }
   }
-  diag.geometry_header_bands=bands.length;
  }
  return {summary,dividend_events:events,diagnostics:diag};
 });
