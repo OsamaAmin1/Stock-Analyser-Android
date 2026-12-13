@@ -1,7 +1,7 @@
-name: Build Stock Analyser R421 APK
+name: Build Stock Analyser R43 APK
 on:
   push:
-    branches: [development/r421]
+    branches: [development/r43]
   workflow_dispatch:
 permissions:
   contents: read
@@ -52,17 +52,21 @@ jobs:
         run: |
           javac --release 17 -d build-policy-tests app/src/main/java/com/stockanalyser/privateapp/HistoryPolicy.java tests/HistoryPolicyTest.java
           java -cp build-policy-tests com.stockanalyser.privateapp.HistoryPolicyTest
-      - name: Verify R42 primary parser and bounded final changes
+      - name: Verify R42.1 parser and trading preservation
         run: |
-          git fetch --no-tags origin 1c1a99b0e61ab066a8232ccd9fad445533407087 75ec7e8e75366be42102198bdb2c61d3d6bc2de5
+          git fetch --no-tags origin 1c1a99b0e61ab066a8232ccd9fad445533407087 313dce5d094605514f8da7a57d810d1749217974
           python - <<'PY'
           import subprocess
-          from pathlib import Path
-          base='75ec7e8e75366be42102198bdb2c61d3d6bc2de5'
+          base='313dce5d094605514f8da7a57d810d1749217974'
           changed=set(subprocess.check_output(['git','diff','--name-only',base,'HEAD']).decode().splitlines())
-          assert changed=={'app/build.gradle','.github/workflows/build-apk.yml','app/src/main/assets/financial-supplement.js','app/src/main/java/com/stockanalyser/privateapp/MainActivity.java','tests/r421-final.py','docs/R421.md'},changed
-          print('R42 primary parser, trading, dividend, export and destination policy files preserved.')
+          allowed={'app/build.gradle','.github/workflows/build-apk.yml','app/src/main/java/com/stockanalyser/privateapp/MainActivity.java','app/src/main/java/com/stockanalyser/privateapp/FinancialLifecycle.java','app/src/main/java/com/stockanalyser/privateapp/FinancialRun.java','app/src/main/assets/financial-stages.json','app/src/main/assets/financial-qualification.js','app/src/main/assets/financial-unified.js','tests/R43LifecycleTest.java','tests/r43-unified.py','docs/R43.md'}
+          assert changed==allowed,changed
+          print('Inherited financial parsers, trading collector, destination policy, login assets and export files preserved.')
           PY
+      - name: Run R43 lifecycle and scheduler tests
+        run: |
+          javac --release 17 -d build-policy-tests app/src/main/java/com/stockanalyser/privateapp/FinancialLifecycle.java app/src/main/java/com/stockanalyser/privateapp/FinancialRun.java tests/R43LifecycleTest.java
+          java -cp build-policy-tests com.stockanalyser.privateapp.R43LifecycleTest
       - name: Run R41B Chromium percentage regression
         run: |
           python -m pip install playwright
@@ -74,18 +78,23 @@ jobs:
         run: python tests/r41c3-history.py
       - name: Run R42 non-dividend supplement fixtures
         run: python tests/r42-supplement.py
-      - name: Run R421 final acquisition fixtures
-        run: python tests/r421-final.py
+      - name: Run R42.1 historical fixture against pinned source
+        run: |
+          mkdir -p /tmp/sta-r421
+          git archive 313dce5d094605514f8da7a57d810d1749217974 | tar -x -C /tmp/sta-r421
+          python /tmp/sta-r421/tests/r421-final.py
+      - name: Run R43 unified browser and integration fixtures
+        run: python tests/r43-unified.py
       - name: Archive exact R42 source
         run: |
-          git archive --format=zip --prefix=Stock-Analyser-R421/ --output=R421-Android-Source.zip HEAD
-          sha256sum R421-Android-Source.zip > R421-SOURCE-SHA256.txt
+          git archive --format=zip --prefix=Stock-Analyser-R43/ --output=R43-Android-Source.zip HEAD
+          sha256sum R43-Android-Source.zip > R43-SOURCE-SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: R421-exact-source
+          name: R43-exact-source
           path: |
-            R421-Android-Source.zip
-            R421-SOURCE-SHA256.txt
+            R43-Android-Source.zip
+            R43-SOURCE-SHA256.txt
       - name: Compile and lint Android app
         run: |
           set -o pipefail
@@ -98,25 +107,25 @@ jobs:
           APK=app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
           mkdir -p delivery
-          cp "$APK" delivery/Stock_Analyser_R421_Debug.apk
+          cp "$APK" delivery/Stock_Analyser_R43_Debug.apk
           "$BT/apksigner" verify --verbose --print-certs "$APK" | tee delivery/signature.txt
           "$BT/zipalign" -c -P 16 -v 4 "$APK" > delivery/alignment.txt
           "$BT/aapt2" dump badging "$APK" | tee delivery/package.txt
-          grep -F "package: name='com.stockanalyser.privateapp' versionCode='48'" delivery/package.txt
+          grep -F "package: name='com.stockanalyser.privateapp' versionCode='49'" delivery/package.txt
           grep -Ex "minSdkVersion:'26'|sdkVersion:'26'" delivery/package.txt
           grep -F "targetSdkVersion:'35'" delivery/package.txt
-          (cd delivery && sha256sum Stock_Analyser_R421_Debug.apk > SHA256SUMS.txt)
+          (cd delivery && sha256sum Stock_Analyser_R43_Debug.apk > SHA256SUMS.txt)
       - name: Upload verified APK
         uses: actions/upload-artifact@v4
         with:
-          name: Stock-Analyser-R421-APK
+          name: Stock-Analyser-R43-APK
           path: delivery/
           if-no-files-found: error
       - name: Upload build diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Stock-Analyser-R421-build-diagnostics
+          name: Stock-Analyser-R43-build-diagnostics
           path: |
             build-log.txt
             app/build/reports/

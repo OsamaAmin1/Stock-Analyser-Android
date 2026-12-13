@@ -1,0 +1,92 @@
+{
+  "revision": "R43",
+  "coverage": "partial_unverified",
+  "default_budget_ms": 35000,
+  "stages": [
+    {
+      "category": "income-statement",
+      "view": "annual",
+      "units": [
+        "statement",
+        "auxiliary"
+      ]
+    },
+    {
+      "category": "balance-sheet",
+      "view": "annual",
+      "units": [
+        "statement",
+        "auxiliary"
+      ]
+    },
+    {
+      "category": "cash-flow",
+      "view": "annual",
+      "units": [
+        "statement",
+        "auxiliary"
+      ]
+    },
+    {
+      "category": "statistics-and-ratios",
+      "view": "annual",
+      "units": [
+        "statement",
+        "auxiliary"
+      ]
+    },
+    {
+      "category": "dividends",
+      "view": "fiscal",
+      "units": [
+        "dividend-metrics",
+        "auxiliary"
+      ]
+    },
+    {
+      "category": "earnings",
+      "view": "annual",
+      "units": [
+        "earnings-eps",
+        "earnings-revenue",
+        "auxiliary"
+      ]
+    },
+    {
+      "category": "income-statement",
+      "view": "quarterly",
+      "units": [
+        "statement"
+      ]
+    },
+    {
+      "category": "balance-sheet",
+      "view": "quarterly",
+      "units": [
+        "statement"
+      ]
+    },
+    {
+      "category": "cash-flow",
+      "view": "quarterly",
+      "units": [
+        "statement"
+      ]
+    },
+    {
+      "category": "statistics-and-ratios",
+      "view": "quarterly",
+      "units": [
+        "statement"
+      ]
+    },
+    {
+      "category": "earnings",
+      "view": "quarterly",
+      "units": [
+        "earnings-eps",
+        "earnings-revenue"
+      ]
+    }
+  ]
+}

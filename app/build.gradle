@@ -2,7 +2,7 @@ plugins { id 'com.android.application' }
 android {
     namespace 'com.stockanalyser.privateapp'
     compileSdk 35
-    defaultConfig { applicationId 'com.stockanalyser.privateapp'; minSdk 26; targetSdk 35; versionCode 48; versionName '0.42.1-acquisition-final' }
+    defaultConfig { applicationId 'com.stockanalyser.privateapp'; minSdk 26; targetSdk 35; versionCode 49; versionName '0.43-unified-acquisition' }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
 
