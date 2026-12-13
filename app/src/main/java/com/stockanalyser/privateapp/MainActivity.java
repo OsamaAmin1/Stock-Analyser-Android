@@ -37,6 +37,13 @@ public final class MainActivity extends Activity {
     private FrameLayout providerFrame; private LinearLayout loadingPanel; private ProgressBar progressBar; private TextView progressLabel; private boolean automatic,foreground; private long stageDeadline,probeEpoch; private int financeIndex,stable; private String financeScript="",lastSignature=""; private boolean rangeAttempted; private long rangeAttemptAt; private JSONObject tradingPending,financeBest,financeLast; private JSONArray financePages; private String financeProbeScript="",financeNavigation="not_started"; private int financePolls,financeErrors; private long tradingStart;
     private static final String[] FINANCE={"income-statement","balance-sheet","cash-flow","statistics-and-ratios","dividends","earnings"};
     private boolean observerSupported;
+    // R42 supplementary stages follow all six primary captures; dividends are never revisited.
+    private static final String[] EXTRA_CATEGORIES={"income-statement","balance-sheet","cash-flow","statistics-and-ratios","income-statement","balance-sheet","cash-flow","statistics-and-ratios","earnings"};
+    private String supplementScript=""; private JSONArray supplementPages,supplementAttempts;
+    private boolean supplemental(){return financeIndex>=FINANCE.length&&financeIndex<FINANCE.length+EXTRA_CATEGORIES.length;}
+    private String supplementalCategory(){return EXTRA_CATEGORIES[financeIndex-FINANCE.length];}
+    private String supplementalView(){return financeIndex-FINANCE.length<4?"annual":"quarterly";}
+
 
     private String asset(String file)throws Exception{
         try(InputStream in=getAssets().open(file)){
@@ -51,7 +58,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state){super.onCreate(state);
         captureExport=new CaptureExport(this);
         String script;
-        try{registry=new JSONObject(asset("registry.json"));script=asset("daily-observer.js");financeScript=asset("financial-mobile.js");financeProbeScript=asset("financial-probe-mobile.js");}
+        try{registry=new JSONObject(asset("registry.json"));script=asset("daily-observer.js");financeScript=asset("financial-mobile.js");financeProbeScript=asset("financial-probe-mobile.js");supplementScript=asset("financial-supplement.js");}
         catch(Exception e){TextView err=new TextView(this);err.setText("Bundled acquisition assets unavailable");setContentView(err);return;}
         FrameLayout root=new FrameLayout(this);root.setFitsSystemWindows(true);setContentView(root);
         home=new WebView(this);configure(home,true);home.getSettings().setBlockNetworkLoads(true);root.addView(home,new FrameLayout.LayoutParams(-1,-1));
@@ -63,7 +70,7 @@ public final class MainActivity extends Activity {
         provider=new WebView(this);configure(provider,false);providerFrame.addView(provider,new FrameLayout.LayoutParams(-1,-1));
         loadingPanel=new LinearLayout(this);loadingPanel.setOrientation(LinearLayout.VERTICAL);loadingPanel.setGravity(android.view.Gravity.CENTER);loadingPanel.setPadding(32,24,32,24);loadingPanel.setBackgroundColor(Color.rgb(244,247,250));providerFrame.addView(loadingPanel,new FrameLayout.LayoutParams(-1,-1));
         progressLabel=text("Acquiring company data",18);loadingPanel.addView(progressLabel,new LinearLayout.LayoutParams(-1,-2));
-        progressBar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progressBar.setMax(7);loadingPanel.addView(progressBar,new LinearLayout.LayoutParams(-1,-2));
+        progressBar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progressBar.setMax(1+FINANCE.length+EXTRA_CATEGORIES.length);loadingPanel.addView(progressBar,new LinearLayout.LayoutParams(-1,-2));
         loadingPanel.setVisibility(View.GONE);
         resultScroll=new ScrollView(this);report=text("",14);report.setTextIsSelectable(true);resultScroll.addView(report);work.addView(resultScroll,new LinearLayout.LayoutParams(-1,0,1));resultScroll.setVisibility(View.GONE);
         export=new Button(this);export.setText("Save JSON to Downloads");export.setVisibility(View.GONE);work.addView(export);
@@ -163,7 +170,7 @@ public final class MainActivity extends Activity {
     }
     private void showProgress(int step,String message){
         providerFrame.setVisibility(View.VISIBLE);provider.setVisibility(View.VISIBLE);loadingPanel.setVisibility(View.VISIBLE);
-        progressBar.setIndeterminate(true);progressBar.setProgress(step);progressLabel.setText(message+"  ("+step+"/7 completed)");manualControls.setVisibility(View.GONE);
+        progressBar.setIndeterminate(true);progressBar.setProgress(step);progressLabel.setText(message+"  ("+step+"/"+progressBar.getMax()+" completed)");manualControls.setVisibility(View.GONE);
     }
     private void scheduleAcquisition(){acquisitionClock.removeCallbacks(acquisitionPoll);if(foreground&&active()&&(automatic||phase.equals("financial")))acquisitionClock.postDelayed(acquisitionPoll,1500);}
     private void manualFallback(String message){
@@ -172,21 +179,29 @@ public final class MainActivity extends Activity {
         detail.setText(message+" Select 1 year in 1 day intervals, then Capture. Login only if requested by the provider.");
     }
     private String financialUrl(){
-        if(financeIndex<0||financeIndex>=FINANCE.length)return "";
-        String cat=FINANCE[financeIndex];return "https://www.tradingview.com/symbols/EGX-"+selected+"/financials-"+cat+"/"+("earnings".equals(cat)?"?earnings-period=FQ&revenues-period=FY":"");
+        if(financeIndex<0||financeIndex>=FINANCE.length+EXTRA_CATEGORIES.length)return "";
+        String cat=supplemental()?supplementalCategory():FINANCE[financeIndex];return "https://www.tradingview.com/symbols/EGX-"+selected+"/financials-"+cat+"/"+("earnings".equals(cat)?"?earnings-period=FQ&revenues-period=FY":"");
     }
     private void startFinancial(JSONObject trading){
-        tradingPending=trading;automatic=false;captureBusy=false;phase="financial";financeIndex=0;financePages=new JSONArray();detail.setText("");nextFinancial();
+        tradingPending=trading;automatic=false;captureBusy=false;phase="financial";financeIndex=0;financePages=new JSONArray();supplementPages=new JSONArray();detail.setText("");nextFinancial();
     }
     private void nextFinancial(){
         if(!phase.equals("financial"))return;
-        if(financeIndex>=FINANCE.length){finishAcquisition();return;}
+        if(financeIndex>=FINANCE.length+EXTRA_CATEGORIES.length){finishAcquisition();return;}
         financeBest=null;financeLast=null;financeNavigation="navigation_requested";financePolls=0;financeErrors=0;stable=0;lastSignature="";captureBusy=false;
-        stageDeadline=android.os.SystemClock.elapsedRealtime()+35000;showProgress(financeIndex+1,"Loading "+FINANCE[financeIndex]);
+        supplementAttempts=new JSONArray();
+        stageDeadline=android.os.SystemClock.elapsedRealtime()+(supplemental()?60000:35000);
+        if(supplemental())showProgress(financeIndex+1,"Completing "+supplementalView()+" "+supplementalCategory());
+        else showProgress(financeIndex+1,"Loading "+FINANCE[financeIndex]);
         provider.loadUrl(financialUrl());scheduleAcquisition();
     }
     private void recordFinancial(String reason){
         if(!phase.equals("financial"))return;
+        if(supplemental()){
+            try{JSONObject entry=new JSONObject();entry.put("category",supplementalCategory());entry.put("requested_view",supplementalView());entry.put("source_url",financialUrl());entry.put("captured_at",Instant.now().toString());entry.put("exit_reason",reason);entry.put("polls",financePolls);entry.put("stable_matches",stable);entry.put("evaluation_errors",financeErrors);entry.put("attempted_controls",supplementAttempts);entry.put("coverage","partial_unverified");
+                entry.put("status",financeBest!=null&&stable>=2?financeBest.optString("status","stable_observed"):reason);if(financeBest!=null&&stable>=2)entry.put("evidence",financeBest);else if(financeLast!=null)entry.put("last_probe",financeLast);supplementPages.put(entry);
+            }catch(Exception ignored){}return;
+        }
         try{
             JSONObject page=new JSONObject();page.put("category",FINANCE[financeIndex]);page.put("source_url",financialUrl());page.put("captured_at",Instant.now().toString());
             JSONObject diagnostic=new JSONObject();diagnostic.put("navigation",financeNavigation);diagnostic.put("actual_path",FinancialPagePolicy.path(provider.getUrl()));diagnostic.put("polls",financePolls);diagnostic.put("evaluation_errors",financeErrors);diagnostic.put("stable_matches",stable);diagnostic.put("exit_reason",reason);
@@ -219,8 +234,9 @@ public final class MainActivity extends Activity {
         acquisitionClock.removeCallbacks(acquisitionPoll);automatic=false;
         try{
             JSONObject f=new JSONObject();int numeric=0;for(int i=0;i<financePages.length();i++)if(financePages.getJSONObject(i).optBoolean("numerical_values_observed"))numeric++;
-            f.put("schema","AT-STA-FINANCIAL-CAPTURE-1.3-draft");f.put("symbol",selected);f.put("market","EGX");f.put("captured_at",Instant.now().toString());f.put("status",numeric>0?"structured_partial":"no_financial_structures");f.put("authorization","NONE");f.put("pages",financePages);f.put("expected_pages",FINANCE.length);f.put("pages_with_any_numerical_values",numeric);f.put("limitations",new JSONArray().put("R40 bounded mobile port. First income statement must yield stable displayed cells before remaining pages are attempted. No complete period traversal, dividend event history or auxiliary summary qualification. Missing and locked values remain unavailable."));
-            tradingPending.put("financial_capture",f);tradingPending.put("financial_capture_qualification","mobile_candidate_partial_unverified");progressBar.setIndeterminate(false);progressBar.setProgress(7);accept(tradingPending);
+            f.put("schema","AT-STA-FINANCIAL-CAPTURE-1.3-draft");f.put("symbol",selected);f.put("market","EGX");f.put("captured_at",Instant.now().toString());f.put("status",numeric>0?"structured_partial":"no_financial_structures");f.put("authorization","NONE");f.put("pages",financePages);f.put("expected_pages",FINANCE.length);f.put("pages_with_any_numerical_values",numeric);f.put("limitations",new JSONArray().put("R40 bounded mobile port. First income statement must yield stable displayed cells before remaining pages are attempted. Original six primary pages retained. Supplemental period and expansion evidence is separate; dividend completeness deferred. Missing and locked values remain unavailable."));
+            f.put("supplemental_financial",supplementPages);f.put("supplemental_expected_views",EXTRA_CATEGORIES.length);f.put("supplemental_scope","R42 non-dividend visible evidence; no contract admission; no completeness claim");
+            tradingPending.put("financial_capture",f);tradingPending.put("financial_capture_qualification","mobile_candidate_partial_unverified");progressBar.setIndeterminate(false);progressBar.setProgress(progressBar.getMax());accept(tradingPending);
         }catch(Exception ex){fail("Combined acquisition could not be saved. No verified output.");}
     }
     private void acquisitionTick(){
@@ -229,18 +245,19 @@ public final class MainActivity extends Activity {
         if(now>=stageDeadline){
             captureBusy=false;probeEpoch++;
             if(phase.equals("manual")){manualFallback("One-year daily acquisition needs your attention.");return;}
-            String reason=financeLast==null?(financePolls==0?"destination_or_document_unverified":"evaluation_unverified"):financeLast.optString("parser_status","page_timeout_unverified");
+            String reason=supplemental()?"supplement_timeout_unverified":financeLast==null?(financePolls==0?"destination_or_document_unverified":"evaluation_unverified"):financeLast.optString("parser_status","page_timeout_unverified");
             completeFinancialPage(reason);return;
         }
         if(captureBusy){scheduleAcquisition();return;}
         final String url=provider.getUrl();final long g=generation,e=navEpoch,p=++probeEpoch;
         if(phase.equals("manual")&&!chart(url)){scheduleAcquisition();return;}
         if(phase.equals("financial")&&!FinancialPagePolicy.matches(url,financialUrl())){financeNavigation="waiting_matching_destination";scheduleAcquisition();return;}
-        final boolean finance=phase.equals("financial");final int index=financeIndex;
+        final boolean finance=phase.equals("financial");final int index=financeIndex;final boolean extra=finance&&supplemental();
         final String expression;
         if(finance){
             financePolls++;
-            expression="(function(){try{return ("+financeProbeScript+")({category:"+JSONObject.quote(FINANCE[index])+",expected_path:"+JSONObject.quote(FinancialPagePolicy.path(financialUrl()))+"},("+financeScript+"));}catch(e){return {parser_status:'probe_error',parser_error:String(e.name||'Error'),numerical_values_observed:false};}})()";
+            if(extra){expression="(function(){try{return ("+supplementScript+")({category:"+JSONObject.quote(supplementalCategory())+",view:"+JSONObject.quote(supplementalView())+",expected_path:"+JSONObject.quote(FinancialPagePolicy.path(financialUrl()))+",act:"+(supplementAttempts.length()<16)+",attempted:"+supplementAttempts.toString()+"},("+financeScript+"));}catch(e){return {status:'probe_error',error:String(e.name||'Error')};}})()";}
+            else expression="(function(){try{return ("+financeProbeScript+")({category:"+JSONObject.quote(FINANCE[index])+",expected_path:"+JSONObject.quote(FinancialPagePolicy.path(financialUrl()))+"},("+financeScript+"));}catch(e){return {parser_status:'probe_error',parser_error:String(e.name||'Error'),numerical_values_observed:false};}})()";
         }else{
             final boolean allowRange=now-tradingStart>=8000;
             expression="(function(){if(typeof window.__staManualSnapshot!=='function')return null;const s=window.__staManualSnapshot(),adequate=window.__staObservedYear(s);return {range:adequate?'observed_year':("+allowRange+"?window.__staOneYearRange():'waiting_initial_daily'),capture:s,adequate:adequate};})()";
@@ -254,6 +271,14 @@ public final class MainActivity extends Activity {
                 JSONObject packet=new JSONObject(value);
                 if(finance&&phase.equals("financial")&&financeIndex==index){
                     financeLast=packet;
+                    if(extra){
+                        String action=packet.optString("action_key","");if(!action.isEmpty()&&!"null".equals(action)){supplementAttempts.put(action);stable=0;lastSignature="";financeBest=null;}
+                        else if(packet.optBoolean("view_verified")||"explicit_no_data_observed".equals(packet.optString("status"))){
+                            String sig=packet.toString();stable=sig.equals(lastSignature)?stable+1:0;lastSignature=sig;financeBest=packet;
+                            if(stable>=2){completeFinancialPage("supplement_stable_observed");return;}
+                        }else{stable=0;lastSignature="";financeBest=null;if("probe_error".equals(packet.optString("status")))financeErrors++;}
+                        scheduleAcquisition();return;
+                    }
                     if("probe_error".equals(packet.optString("parser_status"))||"parser_error".equals(packet.optString("parser_status")))financeErrors++;
                     if(packet.optBoolean("numerical_values_observed")&&packet.optJSONArray("direct_tables")!=null){
                         financeBest=packet;String sig=packet.optJSONArray("direct_tables").toString();stable=sig.equals(lastSignature)?stable+1:0;lastSignature=sig;if(stable>=2){completeFinancialPage("stable_observed");return;}

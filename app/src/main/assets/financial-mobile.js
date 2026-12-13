@@ -1,7 +1,7 @@
 // R40 mobile adaptation of recovered R24 acquisition_r4/adapters/financial_structure.js.
 // Visible, structurally aligned statement cells only; no hidden values, no accounting admission.
 // Separate candidate: not a replacement or re-lock of the desktop parser.
-(function(category){
+(function(category,supplemental=false){
  const clean=s=>String(s??"").replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,"").replace(/\s+/g," ").trim();
  const pref=(e,p)=>!!e&&[...e.classList].some(c=>c.startsWith(p+"-"));
  const own=(e,p)=>e?[...e.children].filter(x=>pref(x,p)):[];
@@ -14,7 +14,7 @@
  const locked=e=>pref(e,"lockButton")||desc(e,"lockButton").length>0||!!e.querySelector('[title*="Upgrade to get full access"],[aria-label*="Upgrade to get full access"]');
  const bounds=e=>pref(e,"tableWrap")||pref(e,"table");
  const inside=(e,t)=>{let a=e.parentElement;while(a&&a!==t){if(bounds(a))return false;a=a.parentElement}return a===t};
- const period=p=>/^(?:\d{4}|(?:Q[1-4]|H[12])(?:\s*(?:['’]\d{2}|\d{4}))?|\d{4}\s*(?:Q[1-4]|H[12])|TTM|Current)$/i.test(p.label);
+ const period=p=>supplemental&&/^(?:Q[1-4]|H[12])\s+\d{2}$/i.test(p.label)||/^(?:\d{4}|(?:Q[1-4]|H[12])(?:\s*(?:['’]\d{2}|\d{4}))?|\d{4}\s*(?:Q[1-4]|H[12])|TTM|Current)$/i.test(p.label);
  const num=s=>{const m=clean(s).replace(/−/g,"-").match(/^([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*([KMBT%×]?)$/);if(!m)return null;const exponent={K:3,M:6,B:9,T:12}[m[2]]||0;let [whole,frac=""]=m[1].replace(/^[+-]/,"").split(".");let digits=(whole||"0")+frac,pos=(whole||"0").length+exponent;let scaled=pos>=digits.length?digits+"0".repeat(pos-digits.length):pos>0?digits.slice(0,pos)+"."+digits.slice(pos):"0."+"0".repeat(-pos)+digits;scaled=scaled.replace(/^0+(?=\d)/,"");return {decimal_text:(m[1].startsWith("-")?"-":"")+scaled,display_suffix:m[2]||null,display_decimal_places:frac.length,scale_exponent:exponent,precision:"DISPLAY_ONLY"}};
  const selected=e=>["aria-selected","aria-checked","aria-pressed"].some(a=>e.getAttribute(a)==="true")||e.getAttribute("data-state")==="active";
  function earningsHeading(t){let a=t;for(let i=0;i<9&&a;i++,a=a.parentElement){for(let p=a.previousElementSibling;p;p=p.previousElementSibling){if(!pref(p,"heading"))continue;const label=meta(unique(own(p,"title")));if(!/^(EPS|Revenue)$/i.test(label))return null;const cs=[...p.querySelectorAll('[role=radio],[role=tab],button')].filter(e=>vis(e)&&selected(e)&&/^(Annual|Quarterly)$/i.test(meta(e)));return {section:"earnings-"+label.toLowerCase(),selected_period:cs.length===1?meta(cs[0]):null}}}return null}
