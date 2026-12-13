@@ -28,7 +28,7 @@ public final class MainActivity extends Activity {
     private LinearLayout work;
     private TextView status,detail,report;
     private ScrollView resultScroll;
-    private Button back,export,chooseExport,manualLogin,manualChart,manualCapture; private LinearLayout manualControls; private CaptureExport captureExport; private boolean exportBusy,captureBusy;
+    private Button back,export,chooseExport,manualLogin,manualChart,manualCapture; private Button openWorkspace; private LinearLayout manualControls; private CaptureExport captureExport; private boolean exportBusy,captureBusy;
     private String selected="",chartUrl="",phase="idle",exportJson="";
     private JSONObject registry;
     private long navEpoch,generation;
@@ -86,6 +86,8 @@ public final class MainActivity extends Activity {
         export.setOnClickListener(v->{if(android.os.Build.VERSION.SDK_INT>=29)saveDownloads();else chooseDestination();});
         chooseExport=new Button(this);chooseExport.setText("Choose another save location");chooseExport.setVisibility(View.GONE);work.addView(chooseExport);
         chooseExport.setOnClickListener(v->chooseDestination());
+        openWorkspace=new Button(this);openWorkspace.setText("Open analysis workspace");openWorkspace.setVisibility(View.GONE);work.addView(openWorkspace);
+        openWorkspace.setOnClickListener(v->{try{byte[] bytes=currentExport();captureExport.saveLatest(bytes);startActivity(new Intent(this,WorkspaceActivity.class).putExtra("symbol",selected).putExtra("offer_analysis",true));}catch(Exception e){Toast.makeText(this,"No completed capture available",Toast.LENGTH_LONG).show();}});
         manualControls=new LinearLayout(this);manualControls.setOrientation(LinearLayout.HORIZONTAL);work.addView(manualControls);
         manualLogin=new Button(this);manualLogin.setText("1. Login");manualControls.addView(manualLogin,new LinearLayout.LayoutParams(0,-2,1));
         manualChart=new Button(this);manualChart.setText("2. Chart");manualControls.addView(manualChart,new LinearLayout.LayoutParams(0,-2,1));
@@ -152,6 +154,7 @@ public final class MainActivity extends Activity {
     private TextView text(String val,int sp){TextView t=new TextView(this);t.setText(val);t.setTextSize(sp);t.setTextColor(Color.rgb(23,37,54));t.setPadding(18,12,18,12);return t;}
     private void configure(WebView w,boolean local){WebSettings s=w.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(!local);s.setAllowContentAccess(false);s.setAllowFileAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setJavaScriptCanOpenWindowsAutomatically(false);s.setSupportMultipleWindows(false);s.setSafeBrowsingEnabled(true);}
     private void begin(String sym){
+        openWorkspace.setVisibility(View.GONE);
         if(providerDead){Toast.makeText(this,"Provider renderer stopped. Restart Stock Analyser before a new acquisition.",Toast.LENGTH_LONG).show();return;}
         chartUrl=registry.optString(sym,"");if(!allowed(chartUrl)||!("EGX:"+sym).equals(Uri.parse(chartUrl).getQueryParameter("symbol")))return;
         selected=sym;generation++;navEpoch++;phase="manual";exportJson="";captureBusy=false;tradingPending=null;financePages=new JSONArray();rangeAttempted=false;rangeAttemptAt=0;stable=0;lastSignature="";
@@ -410,13 +413,15 @@ public final class MainActivity extends Activity {
         }else if(!("EGX:"+selected).equals(x.optString("requested_symbol"))){throw new java.io.IOException("Stored symbol mismatch");}
         exportJson=x.toString(2);phase="complete";generation++;acquisitionClock.removeCallbacks(acquisitionPoll);loadingPanel.setVisibility(View.GONE);providerFrame.setVisibility(View.GONE);manualControls.setVisibility(View.GONE);if(!providerDead){provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);}
         status.setText("Daily data captured · EGX:"+selected);detail.setText(total+" bars across "+groups.length()+" series · structured_partial\nObserved prices only; completeness and bar closure are not verified.");report.setText(out.toString());resultScroll.setVisibility(View.VISIBLE);export.setVisibility(View.VISIBLE);chooseExport.setVisibility(View.VISIBLE);back.setText("Back to stocks");CookieManager.getInstance().flush();
+        openWorkspace.setVisibility(View.VISIBLE);
         if(!restoring){try{captureExport.saveLatest(ExportBytes.encode(exportJson));}catch(Exception ex){detail.append("\nLocal recovery copy could not be saved; export before leaving this screen.");}}
         if(android.os.Build.VERSION.SDK_INT<29){export.setText("Choose save location (JSON)");chooseExport.setVisibility(View.GONE);}
         JSONObject financial=x.optJSONObject("financial_capture");
         if(financial!=null){status.setText((financial.optInt("pages_with_any_numerical_values")<6?"Partial acquisition · EGX:":"Acquisition finished · EGX:")+selected);detail.append("\nFinancial pages with displayed values: "+financial.optInt("pages_with_any_numerical_values")+"/6 · "+financial.optString("status"));JSONArray fp=financial.optJSONArray("pages");if(fp!=null)for(int i=0;i<fp.length();i++){JSONObject p=fp.optJSONObject(i);if(p!=null)out.append(p.optString("category")).append(": ").append(p.optString("status")).append("\n");}report.setText(out.toString());}
         detail.append("\nTarget: 1 year daily · actual coverage shown below.\nCoverage: "+HistoryPolicy.displayCoverage(false)+"\nJSON ready: "+ExportBytes.encode(exportJson).length+" bytes.");
+        if(!restoring)openWorkspace.performClick();
     }
-    private void fail(String msg){acquisitionClock.removeCallbacks(acquisitionPoll);loadingPanel.setVisibility(View.GONE);providerFrame.setVisibility(View.GONE);manualControls.setVisibility(View.GONE);phase="blocked";generation++;captureBusy=false;if(!providerDead){provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);}status.setText("Acquisition not verified");detail.setText(msg+"\n"+detail.getText());exportJson="";export.setVisibility(View.GONE);chooseExport.setVisibility(View.GONE);back.setText("Back to stocks");}
+    private void fail(String msg){openWorkspace.setVisibility(View.GONE);acquisitionClock.removeCallbacks(acquisitionPoll);loadingPanel.setVisibility(View.GONE);providerFrame.setVisibility(View.GONE);manualControls.setVisibility(View.GONE);phase="blocked";generation++;captureBusy=false;if(!providerDead){provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);}status.setText("Acquisition not verified");detail.setText(msg+"\n"+detail.getText());exportJson="";export.setVisibility(View.GONE);chooseExport.setVisibility(View.GONE);back.setText("Back to stocks");}
     private void returnHome(){acquisitionClock.removeCallbacks(acquisitionPoll);automatic=false;loadingPanel.setVisibility(View.GONE);providerFrame.setVisibility(View.GONE);manualControls.setVisibility(View.GONE);phase="idle";generation++;navEpoch++;captureBusy=false;if(!providerDead){provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);}CookieManager.getInstance().flush();work.setVisibility(View.GONE);home.setVisibility(View.VISIBLE);}
     private byte[] currentExport()throws Exception{
         if(!"complete".equals(phase))throw new java.io.IOException("No completed capture");
