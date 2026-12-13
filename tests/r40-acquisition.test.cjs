@@ -35,5 +35,9 @@ p=runProbe("/symbols/EGX-COMI/financials-income-statement/","complete",()=>{thro
 p=runProbe("/symbols/EGX-ABUK/financials-income-statement/","interactive",()=>({direct_tables:[],numerical_values_observed:false}));ck(p.parser_status==="no_displayed_cells"&&p.counters.metric_wrappers===0,"interactive document empty evidence retained");
 p=runProbe("/symbols/EGX-ABUK/financials-income-statement/","complete",()=>{throw TypeError("fixture")});ck(p.parser_status==="parser_error"&&p.parser_error==="TypeError","parser error distinct");
 p=runProbe("/symbols/EGX-ABUK/financials-income-statement/","interactive",()=>({direct_tables:[{rows:[{cells:[{status:"DISPLAYED"}]}]}],numerical_values_observed:true}));ck(p.parser_status==="displayed_cells_observed","numerical evidence distinct");
-ck(java.includes('not_attempted_income_statement_gate')&&java.includes('financeLast=packet')&&java.includes('observed_one_year_without_range_change'),"gate and diagnostic persistence wired");
+// R43 intentionally removes the historical first-statement gate. All other R40 fixtures above are unchanged.
+ck(!java.includes('not_attempted_income_statement_gate')&&!java.includes('skipRemainingFinancial'),"first-statement failure cannot gate remaining financial pages");
+ck(java.includes('financialRun.fault(')&&java.includes('case NEXT_STAGE: nextFinancial()')&&java.includes('financialDiagnostics[index]=diag'),"unified stage recovery and diagnostics wired");
+ck(java.includes('unit_availability')&&java.includes('result.unavailable().get(id)')&&java.includes('r.observations().get(id)')&&java.includes('observed_at'),"qualified checkpoints and unavailable reasons retained");
+ck(java.includes('observed_one_year_without_range_change'),"one-year daily observation metadata preserved");
 console.log("R40 acquisition fixtures passed: "+n+"/"+n);

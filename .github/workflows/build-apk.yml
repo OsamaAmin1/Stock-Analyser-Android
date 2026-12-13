@@ -59,7 +59,7 @@ jobs:
           import subprocess
           base='313dce5d094605514f8da7a57d810d1749217974'
           changed=set(subprocess.check_output(['git','diff','--name-only',base,'HEAD']).decode().splitlines())
-          allowed={'app/build.gradle','.github/workflows/build-apk.yml','app/src/main/java/com/stockanalyser/privateapp/MainActivity.java','app/src/main/java/com/stockanalyser/privateapp/FinancialLifecycle.java','app/src/main/java/com/stockanalyser/privateapp/FinancialRun.java','app/src/main/assets/financial-stages.json','app/src/main/assets/financial-qualification.js','app/src/main/assets/financial-unified.js','tests/R43LifecycleTest.java','tests/r43-unified.py','docs/R43.md'}
+          allowed={'app/build.gradle','.github/workflows/build-apk.yml','app/src/main/java/com/stockanalyser/privateapp/MainActivity.java','app/src/main/java/com/stockanalyser/privateapp/FinancialLifecycle.java','app/src/main/java/com/stockanalyser/privateapp/FinancialRun.java','app/src/main/assets/financial-stages.json','app/src/main/assets/financial-qualification.js','app/src/main/assets/financial-unified.js','tests/R43LifecycleTest.java','tests/r43-unified.py','docs/R43.md','tests/r40-acquisition.test.cjs'}
           assert changed==allowed,changed
           print('Inherited financial parsers, trading collector, destination policy, login assets and export files preserved.')
           PY
@@ -85,7 +85,7 @@ jobs:
           python /tmp/sta-r421/tests/r421-final.py
       - name: Run R43 unified browser and integration fixtures
         run: python tests/r43-unified.py
-      - name: Archive exact R42 source
+      - name: Archive exact R43 source
         run: |
           git archive --format=zip --prefix=Stock-Analyser-R43/ --output=R43-Android-Source.zip HEAD
           sha256sum R43-Android-Source.zip > R43-SOURCE-SHA256.txt
