@@ -1,7 +1,7 @@
-name: Build Stock Analyser R41B APK
+name: Build Stock Analyser R41C3 APK
 on:
   push:
-    branches: [development/r41b]
+    branches: [development/r41c3]
   workflow_dispatch:
 permissions:
   contents: read
@@ -52,38 +52,40 @@ jobs:
         run: |
           javac --release 17 -d build-policy-tests app/src/main/java/com/stockanalyser/privateapp/HistoryPolicy.java tests/HistoryPolicyTest.java
           java -cp build-policy-tests com.stockanalyser.privateapp.HistoryPolicyTest
-      - name: Verify minimal change from accepted R40
+      - name: Verify accepted R41B primary and host preservation
         run: |
-          git fetch --no-tags origin 4e4d17bdcdfe912e1bab9df738fddd9a808bcbc6
+          git fetch --no-tags origin 1c1a99b0e61ab066a8232ccd9fad445533407087
           python - <<'PY'
           import subprocess
           from pathlib import Path
-          base='4e4d17bdcdfe912e1bab9df738fddd9a808bcbc6'
+          base='1c1a99b0e61ab066a8232ccd9fad445533407087'
           path='app/src/main/assets/financial-mobile.js'
           old=subprocess.check_output(['git','show',base+':'+path]).decode()
-          a=r'raw_change:/^[+−-]?(?:\d+(?:\.\d+)?)%$/.test(change)?change:null'
-          b=r'raw_change:/^[+−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%$/.test(change)?change:null'
-          assert old.count(a)==1
-          assert Path(path).read_text()==old.replace(a,b)
+          new=Path(path).read_text()
+          assert new.split(' // R41C3: read-only auxiliary evidence;')[0]==old.split(' return {direct_tables,diagnostics,annual_selected,layout_evidence,numerical_values_observed,financial_extras:')[0]
           changed=subprocess.check_output(['git','diff','--name-only',base,'HEAD']).decode().splitlines()
-          assert set(changed)=={path,'app/build.gradle','.github/workflows/build-apk.yml','tests/r41b-percentage.py','docs/R41B.md'},changed
-          print('Only one runtime parser expression changed; host, daily and probe unchanged.')
+          assert set(changed)=={path,'app/build.gradle','.github/workflows/build-apk.yml','tests/r41c-auxiliary.py','tests/r41c3-history.py','docs/R41C3.md'},changed
+          print('R41B primary parser prefix and all host, trading, readiness and navigation files preserved.')
           PY
       - name: Run R41B Chromium percentage regression
         run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium
           python tests/r41b-percentage.py
-      - name: Archive exact R41B source
+      - name: Run R41C3 auxiliary DOM regression
+        run: python tests/r41c-auxiliary.py
+      - name: Run R41C3 history regression
+        run: python tests/r41c3-history.py
+      - name: Archive exact R41C3 source
         run: |
-          git archive --format=zip --prefix=Stock-Analyser-R41B/ --output=R41B-Android-Source.zip HEAD
-          sha256sum R41B-Android-Source.zip > R41B-SOURCE-SHA256.txt
+          git archive --format=zip --prefix=Stock-Analyser-R41C3/ --output=R41C3-Android-Source.zip HEAD
+          sha256sum R41C3-Android-Source.zip > R41C3-SOURCE-SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: R41B-exact-source
+          name: R41C3-exact-source
           path: |
-            R41B-Android-Source.zip
-            R41B-SOURCE-SHA256.txt
+            R41C3-Android-Source.zip
+            R41C3-SOURCE-SHA256.txt
       - name: Compile and lint Android app
         run: |
           set -o pipefail
@@ -96,25 +98,25 @@ jobs:
           APK=app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
           mkdir -p delivery
-          cp "$APK" delivery/Stock_Analyser_R41B_Debug.apk
+          cp "$APK" delivery/Stock_Analyser_R41C3_Debug.apk
           "$BT/apksigner" verify --verbose --print-certs "$APK" | tee delivery/signature.txt
           "$BT/zipalign" -c -P 16 -v 4 "$APK" > delivery/alignment.txt
           "$BT/aapt2" dump badging "$APK" | tee delivery/package.txt
-          grep -F "package: name='com.stockanalyser.privateapp' versionCode='42'" delivery/package.txt
+          grep -F "package: name='com.stockanalyser.privateapp' versionCode='46'" delivery/package.txt
           grep -Ex "minSdkVersion:'26'|sdkVersion:'26'" delivery/package.txt
           grep -F "targetSdkVersion:'35'" delivery/package.txt
-          (cd delivery && sha256sum Stock_Analyser_R41B_Debug.apk > SHA256SUMS.txt)
+          (cd delivery && sha256sum Stock_Analyser_R41C3_Debug.apk > SHA256SUMS.txt)
       - name: Upload verified APK
         uses: actions/upload-artifact@v4
         with:
-          name: Stock-Analyser-R41B-APK
+          name: Stock-Analyser-R41C3-APK
           path: delivery/
           if-no-files-found: error
       - name: Upload build diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Stock-Analyser-R41B-build-diagnostics
+          name: Stock-Analyser-R41C3-build-diagnostics
           path: |
             build-log.txt
             app/build/reports/
