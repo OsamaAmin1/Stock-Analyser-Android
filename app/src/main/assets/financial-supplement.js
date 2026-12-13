@@ -1,6 +1,6 @@
-// R42: supplemental visible controls and evidence. Never invoked for dividends.
+// R42.1: bounded correction of observed R42 control and duplicate-view defects.
 (function(cfg,parse){
- const out={revision:'R42',category:cfg.category,requested_view:cfg.view,coverage:'partial_unverified',authorization:'NONE',action:null,action_key:null,control_evidence:[],no_data_evidence:[],summary:{},tables:[],view_verified:false};
+ const out={revision:'R42.1',category:cfg.category,requested_view:cfg.view,coverage:'partial_unverified',authorization:'NONE',action:null,action_key:null,control_evidence:[],no_data_evidence:[],summary:{},tables:[],view_verified:false};
  if(cfg.category==='dividends')return {...out,status:'excluded'};
  if(location.pathname.replace(/\/$/,'')!==cfg.expected_path||!document.body||document.readyState==='loading')return {...out,status:'destination_or_document_unverified'};
  const clean=s=>String(s??'').replace(/\s+/g,' ').trim();
@@ -35,22 +35,40 @@
   }
  }
  const selected=e=>['aria-selected','aria-checked','aria-pressed'].some(a=>e.getAttribute(a)==='true')||e.getAttribute('data-state')==='active';
- const controls=[...root.querySelectorAll('button,[role=tab],[role=radio]')].filter(e=>safe(e)&&/^(Annual|Yearly|FY|Quarterly|FQ)$/i.test(text(e)));
- const annual=e=>/^(Annual|Yearly|FY)$/i.test(text(e)),quarter=e=>/^(Quarterly|FQ)$/i.test(text(e));
+ const label=e=>clean(e.getAttribute('aria-label')||text(e));
+ const controls=[...root.querySelectorAll('button,[role=tab],[role=radio]')].filter(e=>safe(e)&&/^(Annual|Yearly|FY|Quarterly|FQ)$/i.test(label(e))); 
+ const annual=e=>/^(Annual|Yearly|FY)$/i.test(label(e)),quarter=e=>/^(Quarterly|FQ)$/i.test(label(e));
  const quarterlyPeriod=x=>/(?:^|\s)Q[1-4](?:\s|$|['’])/i.test(x.label)||/(?:^|\s)Q[1-4](?:\s|$|['’])/i.test(x.reporting_period);
  const wanted=cfg.view==='quarterly'?quarter:annual;
- out.control_evidence=controls.map(e=>({label:text(e),selected:selected(e)})).slice(0,20);
- // Earnings has two independent period groups: only click if each group unambiguously contains annual and quarterly.
+ out.control_evidence=controls.map(e=>({label:label(e),selected:selected(e)})).slice(0,20);
+ // R24 PC acquisition used explicit EPS/Revenue heading scopes. Do not require both controls before acting on one.
  const targets=[];
  for(const e of controls.filter(wanted)){
   let a=e.parentElement;for(let i=0;a&&a!==root&&i<4;i++,a=a.parentElement){const peers=controls.filter(x=>a.contains(x));if(peers.length===2&&peers.some(annual)&&peers.some(quarter)){targets.push(e);break;}if(peers.length>2)break;}
  }
- const expected=cfg.category==='earnings'?2:1;
  const currentTables=out.tables.filter(t=>t.rows?.some(r=>r.cells?.some(c=>c.status==='DISPLAYED')));
  const matches=t=>cfg.view==='quarterly'?t.periods.some(quarterlyPeriod)&&!t.periods.some(x=>/^\d{4}$/.test(x.label)&&!quarterlyPeriod(x)):t.periods.some(x=>/^\d{4}$/.test(x.label))&&!t.periods.some(quarterlyPeriod);
- out.view_verified=(cfg.category==='earnings'?currentTables.length===2:currentTables.length>=1)&&currentTables.every(matches)&&(cfg.category!=='earnings'||new Set(currentTables.map(t=>t.section)).size===2)&&targets.length===expected&&targets.every(selected);
+ const attempted=cfg.attempted||[];
+ // One retry for the live failed statistics transition, after the first ordinary click. No infinite polling actions.
+ const actionFor=(e,key,retry)=>{if(!cfg.act||limit||!e||selected(e))return false;const k=!attempted.includes(key)?key:retry&&!attempted.includes(key+':retry')?key+':retry':null;if(!k)return false;if(k.endsWith(':retry')||cfg.category==='earnings')e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});out.action_key=k;e.click();out.action='period_control_clicked';return true;};
+ if(cfg.category==='earnings'){
+  const pref=(e,p)=>[...e.classList].some(c=>c.startsWith(p+'-'));
+  const sections=['EPS','Revenue'];const verified=[];let all=true;
+  out.section_evidence=sections.map(section=>{
+   const heads=[...root.querySelectorAll('[class*="heading-"]')].filter(h=>pref(h,'heading')&&visible(h)&&[...h.children].some(c=>pref(c,'title')&&text(c)===section));
+   const cs=heads.length===1?controls.filter(e=>heads[0].contains(e)&&wanted(e)):[];
+   const t=currentTables.filter(t=>t.section==='earnings-'+section.toLowerCase());
+   const ok=cs.length===1&&selected(cs[0])&&t.length===1&&matches(t[0])&&t[0].selected_period?.toLowerCase()===cfg.view;
+   if(ok)verified.push(t[0]);else all=false;
+   if(!ok&&!out.action&&cs.length===1)actionFor(cs[0],'period:'+section.toLowerCase(),false);
+   return {section,heading_count:heads.length,target_count:cs.length,selected:cs.length===1&&selected(cs[0]),table_verified:ok};
+  });
+  out.view_verified=all;out.tables=verified;out.partial_sections_observed=!all&&verified.length>0;
+  return {...out,status:out.action?'transition_requested':all?'view_observed':verified.length?'partial_sections_observed':out.no_data_evidence.length&&!currentTables.length?'explicit_no_data_observed':'period_unverified'};
+ }
+ out.view_verified=currentTables.length>=1&&currentTables.every(matches)&&targets.length===1&&targets.every(selected);
  if(!out.view_verified){
-  if(cfg.act&&!limit&&targets.length===expected){const target=targets.find((e,i)=>!selected(e)&&!(cfg.attempted||[]).includes('period:'+i));if(target){out.action_key='period:'+targets.indexOf(target);target.click();out.action='period_control_clicked';}}
+  if(targets.length===1)actionFor(targets[0],'period:0',cfg.category==='statistics-and-ratios');
   out.observed_matching_tables=currentTables.filter(matches);out.tables=[];return {...out,status:out.action?'transition_requested':out.no_data_evidence.length&&!currentTables.length?'explicit_no_data_observed':'period_unverified'};
  }
  // Expand only named accounting components relevant to liquidity, debt, cash-flow and profitability decisions.

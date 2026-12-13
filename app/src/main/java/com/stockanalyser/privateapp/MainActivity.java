@@ -38,11 +38,11 @@ public final class MainActivity extends Activity {
     private static final String[] FINANCE={"income-statement","balance-sheet","cash-flow","statistics-and-ratios","dividends","earnings"};
     private boolean observerSupported;
     // R42 supplementary stages follow all six primary captures; dividends are never revisited.
-    private static final String[] EXTRA_CATEGORIES={"income-statement","balance-sheet","cash-flow","statistics-and-ratios","income-statement","balance-sheet","cash-flow","statistics-and-ratios","earnings"};
+    private static final String[] EXTRA_CATEGORIES={"income-statement","balance-sheet","cash-flow","statistics-and-ratios","earnings"};
     private String supplementScript=""; private JSONArray supplementPages,supplementAttempts;
     private boolean supplemental(){return financeIndex>=FINANCE.length&&financeIndex<FINANCE.length+EXTRA_CATEGORIES.length;}
     private String supplementalCategory(){return EXTRA_CATEGORIES[financeIndex-FINANCE.length];}
-    private String supplementalView(){return financeIndex-FINANCE.length<4?"annual":"quarterly";}
+    private String supplementalView(){return "quarterly";}
 
 
     private String asset(String file)throws Exception{
@@ -190,7 +190,7 @@ public final class MainActivity extends Activity {
         if(financeIndex>=FINANCE.length+EXTRA_CATEGORIES.length){finishAcquisition();return;}
         financeBest=null;financeLast=null;financeNavigation="navigation_requested";financePolls=0;financeErrors=0;stable=0;lastSignature="";captureBusy=false;
         supplementAttempts=new JSONArray();
-        stageDeadline=android.os.SystemClock.elapsedRealtime()+(supplemental()?60000:35000);
+        stageDeadline=android.os.SystemClock.elapsedRealtime()+(supplemental()?("statistics-and-ratios".equals(supplementalCategory())||"earnings".equals(supplementalCategory())?20000:35000):35000);
         if(supplemental())showProgress(financeIndex+1,"Completing "+supplementalView()+" "+supplementalCategory());
         else showProgress(financeIndex+1,"Loading "+FINANCE[financeIndex]);
         provider.loadUrl(financialUrl());scheduleAcquisition();
@@ -235,7 +235,7 @@ public final class MainActivity extends Activity {
         try{
             JSONObject f=new JSONObject();int numeric=0;for(int i=0;i<financePages.length();i++)if(financePages.getJSONObject(i).optBoolean("numerical_values_observed"))numeric++;
             f.put("schema","AT-STA-FINANCIAL-CAPTURE-1.3-draft");f.put("symbol",selected);f.put("market","EGX");f.put("captured_at",Instant.now().toString());f.put("status",numeric>0?"structured_partial":"no_financial_structures");f.put("authorization","NONE");f.put("pages",financePages);f.put("expected_pages",FINANCE.length);f.put("pages_with_any_numerical_values",numeric);f.put("limitations",new JSONArray().put("R40 bounded mobile port. First income statement must yield stable displayed cells before remaining pages are attempted. Original six primary pages retained. Supplemental period and expansion evidence is separate; dividend completeness deferred. Missing and locked values remain unavailable."));
-            f.put("supplemental_financial",supplementPages);f.put("supplemental_expected_views",EXTRA_CATEGORIES.length);f.put("supplemental_scope","R42 non-dividend visible evidence; no contract admission; no completeness claim");
+            f.put("supplemental_financial",supplementPages);f.put("supplemental_expected_views",EXTRA_CATEGORIES.length);f.put("supplemental_scope","R42.1 five quarterly views; annual primary pages retained; unavailable optional inputs remain unverified; no contract admission");
             tradingPending.put("financial_capture",f);tradingPending.put("financial_capture_qualification","mobile_candidate_partial_unverified");progressBar.setIndeterminate(false);progressBar.setProgress(progressBar.getMax());accept(tradingPending);
         }catch(Exception ex){fail("Combined acquisition could not be saved. No verified output.");}
     }
@@ -273,7 +273,7 @@ public final class MainActivity extends Activity {
                     financeLast=packet;
                     if(extra){
                         String action=packet.optString("action_key","");if(!action.isEmpty()&&!"null".equals(action)){supplementAttempts.put(action);stable=0;lastSignature="";financeBest=null;}
-                        else if(packet.optBoolean("view_verified")||"explicit_no_data_observed".equals(packet.optString("status"))){
+                        else if(packet.optBoolean("view_verified")||packet.optBoolean("partial_sections_observed")||"explicit_no_data_observed".equals(packet.optString("status"))){
                             String sig=packet.toString();stable=sig.equals(lastSignature)?stable+1:0;lastSignature=sig;financeBest=packet;
                             if(stable>=2){completeFinancialPage("supplement_stable_observed");return;}
                         }else{stable=0;lastSignature="";financeBest=null;if("probe_error".equals(packet.optString("status")))financeErrors++;}
