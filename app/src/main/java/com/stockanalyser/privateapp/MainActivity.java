@@ -35,6 +35,8 @@ public final class MainActivity extends Activity {
     private final android.os.Handler acquisitionClock=new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable acquisitionPoll=this::acquisitionTick;
     private FrameLayout providerFrame; private LinearLayout loadingPanel; private ProgressBar progressBar; private TextView progressLabel; private boolean automatic,foreground; private long stageDeadline,probeEpoch; private int financeIndex,stable; private String financeScript="",lastSignature=""; private boolean rangeAttempted; private long rangeAttemptAt; private JSONObject tradingPending,financeBest,financeLast; private JSONArray financePages; private String financeProbeScript="",financeNavigation="not_started"; private int financePolls,financeErrors; private long tradingStart;
+    // R41C.1: preserve the stable dividend snapshot, extend only its history.
+    private String dividendRecoveryScript=""; private JSONObject dividendBase; private int dividendRecoveryPolls; private String dividendRecoveryAction="";
     private static final String[] FINANCE={"income-statement","balance-sheet","cash-flow","statistics-and-ratios","dividends","earnings"};
     private boolean observerSupported;
 
@@ -51,7 +53,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state){super.onCreate(state);
         captureExport=new CaptureExport(this);
         String script;
-        try{registry=new JSONObject(asset("registry.json"));script=asset("daily-observer.js");financeScript=asset("financial-mobile.js");financeProbeScript=asset("financial-probe-mobile.js");}
+        try{registry=new JSONObject(asset("registry.json"));script=asset("daily-observer.js");financeScript=asset("financial-mobile.js");financeProbeScript=asset("financial-probe-mobile.js");dividendRecoveryScript=asset("dividend-history-recovery.js");}
         catch(Exception e){TextView err=new TextView(this);err.setText("Bundled acquisition assets unavailable");setContentView(err);return;}
         FrameLayout root=new FrameLayout(this);root.setFitsSystemWindows(true);setContentView(root);
         home=new WebView(this);configure(home,true);home.getSettings().setBlockNetworkLoads(true);root.addView(home,new FrameLayout.LayoutParams(-1,-1));
@@ -181,7 +183,7 @@ public final class MainActivity extends Activity {
     private void nextFinancial(){
         if(!phase.equals("financial"))return;
         if(financeIndex>=FINANCE.length){finishAcquisition();return;}
-        financeBest=null;financeLast=null;financeNavigation="navigation_requested";financePolls=0;financeErrors=0;stable=0;lastSignature="";captureBusy=false;
+        financeBest=null;financeLast=null;dividendBase=null;dividendRecoveryPolls=0;dividendRecoveryAction="";financeNavigation="navigation_requested";financePolls=0;financeErrors=0;stable=0;lastSignature="";captureBusy=false;
         stageDeadline=android.os.SystemClock.elapsedRealtime()+35000;showProgress(financeIndex+1,"Loading "+FINANCE[financeIndex]);
         provider.loadUrl(financialUrl());scheduleAcquisition();
     }
@@ -210,6 +212,7 @@ public final class MainActivity extends Activity {
         financeIndex=FINANCE.length;
     }
     private void completeFinancialPage(String reason){
+        if(dividendBase!=null)financeBest=dividendBase;
         recordFinancial(reason);
         // Qualify the first mobile statement before using the same adapter for the remaining pages.
         if(financeIndex==0&&(financeBest==null||stable<2)){skipRemainingFinancial("not_attempted_income_statement_gate");finishAcquisition();return;}
@@ -222,6 +225,27 @@ public final class MainActivity extends Activity {
             f.put("schema","AT-STA-FINANCIAL-CAPTURE-1.3-draft");f.put("symbol",selected);f.put("market","EGX");f.put("captured_at",Instant.now().toString());f.put("status",numeric>0?"structured_partial":"no_financial_structures");f.put("authorization","NONE");f.put("pages",financePages);f.put("expected_pages",FINANCE.length);f.put("pages_with_any_numerical_values",numeric);f.put("limitations",new JSONArray().put("R40 bounded mobile port. First income statement must yield stable displayed cells before remaining pages are attempted. No complete period traversal, dividend event history or auxiliary summary qualification. Missing and locked values remain unavailable."));
             tradingPending.put("financial_capture",f);tradingPending.put("financial_capture_qualification","mobile_candidate_partial_unverified");progressBar.setIndeterminate(false);progressBar.setProgress(7);accept(tradingPending);
         }catch(Exception ex){fail("Combined acquisition could not be saved. No verified output.");}
+    }
+    private static String dividendKey(JSONObject e){
+        return new JSONArray().put(e.optString("ex_dividend_date")).put(e.optString("record_date")).put(e.optString("payment_date")).put(e.optString("amount_display")).put(e.optString("frequency")).toString();
+    }
+    private static JSONArray dividendEvents(JSONObject p){
+        JSONObject ex=p==null?null:p.optJSONObject("financial_extras");return ex==null?null:ex.optJSONArray("dividend_events");
+    }
+    private void mergeDividendRecovery(JSONObject packet) throws Exception{
+        JSONObject extra=dividendBase.optJSONObject("financial_extras");if(extra==null)return;
+        JSONObject diag=extra.optJSONObject("diagnostics");if(diag==null){diag=new JSONObject();extra.put("diagnostics",diag);}
+        JSONObject audit=diag.optJSONObject("history_recovery");if(audit==null){audit=new JSONObject();audit.put("initial_count",dividendEvents(dividendBase).length());audit.put("coverage","partial_unverified");audit.put("actions",new JSONArray());diag.put("history_recovery",audit);}
+        JSONObject action=packet.optJSONObject("dividend_recovery_action");
+        if(action!=null){dividendRecoveryAction=action.optString("status");audit.optJSONArray("actions").put(action);}
+        JSONArray initial=dividendEvents(dividendBase),added=dividendEvents(packet);
+        boolean same=packet.optBoolean("numerical_values_observed")&&packet.optJSONArray("direct_tables")!=null&&packet.optJSONArray("direct_tables").toString().equals(dividendBase.optJSONArray("direct_tables").toString());
+        if(same&&added!=null){
+            java.util.HashSet<String> seen=new java.util.HashSet<>();
+            for(int i=0;i<initial.length();i++){JSONObject v=initial.optJSONObject(i);if(v!=null)seen.add(dividendKey(v));}
+            for(int i=0;i<added.length();i++){JSONObject v=added.optJSONObject(i);if(v!=null&&seen.add(dividendKey(v)))initial.put(v);}
+        }else if(!same){audit.put("primary_mismatch_observations",audit.optInt("primary_mismatch_observations")+1);}
+        audit.put("polls",dividendRecoveryPolls);audit.put("retained_count",initial.length());audit.put("added_count",initial.length()-audit.optInt("initial_count"));
     }
     private void acquisitionTick(){
         if(!foreground||!active()||(!automatic&&!phase.equals("financial")))return;
@@ -240,7 +264,10 @@ public final class MainActivity extends Activity {
         final String expression;
         if(finance){
             financePolls++;
-            expression="(function(){try{return ("+financeProbeScript+")({category:"+JSONObject.quote(FINANCE[index])+",expected_path:"+JSONObject.quote(FinancialPagePolicy.path(financialUrl()))+"},("+financeScript+"));}catch(e){return {parser_status:'probe_error',parser_error:String(e.name||'Error'),numerical_values_observed:false};}})()";
+            String primaryExpression="(function(){try{return ("+financeProbeScript+")({category:"+JSONObject.quote(FINANCE[index])+",expected_path:"+JSONObject.quote(FinancialPagePolicy.path(financialUrl()))+"},("+financeScript+"));}catch(e){return {parser_status:'probe_error',parser_error:String(e.name||'Error'),numerical_values_observed:false};}})()";
+            if(dividendBase!=null&&(dividendRecoveryPolls==0||(dividendRecoveryPolls==1&&"history_scroll_requested".equals(dividendRecoveryAction)))){
+                expression="(function(){const packet="+primaryExpression+";try{packet.dividend_recovery_action=("+dividendRecoveryScript+")("+ (dividendRecoveryPolls==0) +");}catch(e){packet.dividend_recovery_action={status:'action_error',error:String(e.name||'Error')};}return packet;})()";
+            }else expression=primaryExpression;
         }else{
             final boolean allowRange=now-tradingStart>=8000;
             expression="(function(){if(typeof window.__staManualSnapshot!=='function')return null;const s=window.__staManualSnapshot(),adequate=window.__staObservedYear(s);return {range:adequate?'observed_year':("+allowRange+"?window.__staOneYearRange():'waiting_initial_daily'),capture:s,adequate:adequate};})()";
@@ -254,9 +281,10 @@ public final class MainActivity extends Activity {
                 JSONObject packet=new JSONObject(value);
                 if(finance&&phase.equals("financial")&&financeIndex==index){
                     financeLast=packet;
+                    if(dividendBase!=null){dividendRecoveryPolls++;try{mergeDividendRecovery(packet);}finally{financeBest=dividendBase;}if(dividendRecoveryPolls>=4){completeFinancialPage("stable_observed_dividend_recovery_bounded");return;}scheduleAcquisition();return;}
                     if("probe_error".equals(packet.optString("parser_status"))||"parser_error".equals(packet.optString("parser_status")))financeErrors++;
                     if(packet.optBoolean("numerical_values_observed")&&packet.optJSONArray("direct_tables")!=null){
-                        financeBest=packet;String sig=packet.optJSONArray("direct_tables").toString();stable=sig.equals(lastSignature)?stable+1:0;lastSignature=sig;if(stable>=2){completeFinancialPage("stable_observed");return;}
+                        financeBest=packet;String sig=packet.optJSONArray("direct_tables").toString();stable=sig.equals(lastSignature)?stable+1:0;lastSignature=sig;if(stable>=2){JSONArray events=dividendEvents(packet);if("dividends".equals(FINANCE[index])&&events!=null&&events.length()>0&&android.os.SystemClock.elapsedRealtime()+7500<stageDeadline){dividendBase=packet;dividendRecoveryPolls=0;scheduleAcquisition();return;}completeFinancialPage("stable_observed");return;}
                     }else{stable=0;lastSignature="";}
                 }else if(automatic&&phase.equals("manual")){
                     String range=packet.optString("range");JSONObject x=packet.optJSONObject("capture");
