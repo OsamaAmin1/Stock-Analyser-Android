@@ -54,7 +54,7 @@ jobs:
           java -cp build-policy-tests com.stockanalyser.privateapp.HistoryPolicyTest
       - name: Verify R42.1 parser and trading preservation
         run: |
-          git fetch --no-tags origin 1c1a99b0e61ab066a8232ccd9fad445533407087 313dce5d094605514f8da7a57d810d1749217974
+          git fetch --no-tags origin 1c1a99b0e61ab066a8232ccd9fad445533407087 313dce5d094605514f8da7a57d810d1749217974 f464764793b5131ec9084f4810833c01a59adaa0
           python - <<'PY'
           import subprocess
           base='313dce5d094605514f8da7a57d810d1749217974'
