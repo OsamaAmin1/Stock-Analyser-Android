@@ -62,7 +62,7 @@ jobs:
           path='app/src/main/assets/financial-mobile.js'
           old=subprocess.check_output(['git','show',base+':'+path]).decode()
           new=Path(path).read_text()
-          assert new.split(' // R41C3: read-only auxiliary evidence;')[0]==old.split(' return {direct_tables,diagnostics,annual_selected,layout_evidence,numerical_values_observed,financial_extras:')[0]
+          assert new.split(' // R41C: read-only auxiliary evidence;')[0]==old.split(' return {direct_tables,diagnostics,annual_selected,layout_evidence,numerical_values_observed,financial_extras:')[0]
           changed=subprocess.check_output(['git','diff','--name-only',base,'HEAD']).decode().splitlines()
           assert set(changed)=={path,'app/build.gradle','.github/workflows/build-apk.yml','tests/r41c-auxiliary.py','tests/r41c3-history.py','docs/R41C3.md'},changed
           print('R41B primary parser prefix and all host, trading, readiness and navigation files preserved.')
