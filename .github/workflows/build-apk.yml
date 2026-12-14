@@ -1,7 +1,7 @@
-name: Build Stock Analyser R48 HTML Export APK
+name: Build Stock Analyser R49 Script-Free Report APK
 on:
   push:
-    branches: [development/r48]
+    branches: [development/r49]
   workflow_dispatch:
 permissions:
   contents: read
@@ -116,16 +116,16 @@ jobs:
           python /tmp/sta-r421/tests/r421-final.py
       - name: Run R43 unified browser and integration fixtures
         run: python tests/r43-unified.py
-      - name: Archive exact R48 source
+      - name: Archive exact R49 source
         run: |
-          git archive --format=zip --prefix=Stock-Analyser-R48/ --output=R48-Android-Source.zip HEAD
-          sha256sum R48-Android-Source.zip > R48-SOURCE-SHA256.txt
+          git archive --format=zip --prefix=Stock-Analyser-R49/ --output=R49-Android-Source.zip HEAD
+          sha256sum R49-Android-Source.zip > R49-SOURCE-SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: R48-exact-source
+          name: R49-exact-source
           path: |
-            R48-Android-Source.zip
-            R48-SOURCE-SHA256.txt
+            R49-Android-Source.zip
+            R49-SOURCE-SHA256.txt
       - name: Compile and lint Android app
         run: |
           set -o pipefail
@@ -138,18 +138,18 @@ jobs:
           APK=app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
           mkdir -p delivery
-          cp "$APK" delivery/Stock_Analyser_R48_Public_Host.apk
+          cp "$APK" delivery/Stock_Analyser_R49_Public_Host.apk
           "$BT/apksigner" verify --verbose --print-certs "$APK" | tee delivery/signature.txt
           "$BT/zipalign" -c -P 16 -v 4 "$APK" > delivery/alignment.txt
           "$BT/aapt2" dump badging "$APK" | tee delivery/package.txt
-          grep -F "package: name='com.stockanalyser.privateapp.r48' versionCode='54'" delivery/package.txt
+          grep -F "package: name='com.stockanalyser.privateapp.r49' versionCode='55'" delivery/package.txt
           grep -Ex "minSdkVersion:'26'|sdkVersion:'26'" delivery/package.txt
           grep -F "targetSdkVersion:'35'" delivery/package.txt
-          (cd delivery && sha256sum Stock_Analyser_R48_Public_Host.apk > SHA256SUMS.txt)
+          (cd delivery && sha256sum Stock_Analyser_R49_Public_Host.apk > SHA256SUMS.txt)
       - name: Upload verified APK
         uses: actions/upload-artifact@v4
         with:
-          name: Stock-Analyser-R48-PUBLIC-HOST-ONLY
+          name: Stock-Analyser-R49-PUBLIC-HOST-ONLY
           path: delivery/
           if-no-files-found: error
       - name: Archive Android SDK signing tools for private assembly
@@ -161,17 +161,17 @@ jobs:
           cp "$BT/lib/apksigner.jar" sdk-tools/
           cp "$BT/zipalign" sdk-tools/
           if [ -d "$BT/lib64" ]; then cp -r "$BT/lib64/." sdk-tools/lib64/; fi
-          tar -czf R48-sdk-tools.tar.gz -C sdk-tools .
+          tar -czf R49-sdk-tools.tar.gz -C sdk-tools .
       - uses: actions/upload-artifact@v4
         with:
-          name: R48-private-assembly-tools
-          path: R48-sdk-tools.tar.gz
+          name: R49-private-assembly-tools
+          path: R49-sdk-tools.tar.gz
           if-no-files-found: error
       - name: Upload build diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Stock-Analyser-R48-build-diagnostics
+          name: Stock-Analyser-R49-build-diagnostics
           path: |
             build-log.txt
             app/build/reports/

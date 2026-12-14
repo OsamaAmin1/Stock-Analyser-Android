@@ -25,6 +25,7 @@ import java.security.MessageDigest;
 public final class WorkspaceActivity extends Activity {
     private static final int IMPORT=451, EXPORT=452;
     private byte[] pendingExport;
+    private boolean preparingExport;
     private WebView web;
     private JSONObject capture,catalog,report;
     private String hash,symbol,assetHtml;
@@ -43,7 +44,7 @@ public final class WorkspaceActivity extends Activity {
             capture=new JSONObject();for(String key:new String[]{"requested_symbol","requested_interval","captured_at_utc","status","groups","limitations","history_coverage"})if(raw.has(key))capture.put(key,raw.get(key));
             JSONObject financial=raw.optJSONObject("financial_capture");if(financial!=null){JSONObject summary=new JSONObject();for(String key:new String[]{"status","pages_with_any_numerical_values"})if(financial.has(key))summary.put(key,financial.get(key));JSONArray pages=financial.optJSONArray("pages"),out=new JSONArray();if(pages!=null)for(int i=0;i<pages.length();i++){JSONObject page=pages.optJSONObject(i);if(page!=null){JSONObject item=new JSONObject();item.put("category",page.optString("category"));item.put("status",page.optString("status"));out.put(item);}}summary.put("pages",out);capture.put("financial_capture",summary);}
             catalog=new JSONObject(asset("workspace-catalog.json"));
-            assetHtml=asset("workspace.html").replace("/* EDU_RENDERER */",asset("edu-drawLayers.js"));
+            assetHtml=asset("workspace.html").replace("/* EDU_RENDERER */",asset("edu-drawLayers.js")).replace("/* STA_REPORT_BOOTSTRAP */",asset("static-report.js"));
         }catch(Exception e){Toast.makeText(this,"Cannot open verified local capture",Toast.LENGTH_LONG).show();finish();return;}
         web=new WebView(this);web.setFitsSystemWindows(true);WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setBlockNetworkLoads(true);s.setDomStorageEnabled(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setJavaScriptCanOpenWindowsAutomatically(false);s.setSupportMultipleWindows(false);s.setSafeBrowsingEnabled(true);
         web.setWebViewClient(new WebViewClient(){@Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){if(!r.isForMainFrame())return true;Uri u=r.getUrl();if("sta-workspace".equals(u.getScheme())){if("close".equals(u.getHost()))finish();else if("assess".equals(u.getHost())){runLocal(new JSONObject());}else if("export".equals(u.getHost())){prepareHtmlExport();}else if("import".equals(u.getHost())){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,IMPORT);}}return true;}
@@ -67,20 +68,19 @@ public final class WorkspaceActivity extends Activity {
         });runOnUiThread(()->{if(isFinishing()||isDestroyed())return;engineWeb=local.create();android.widget.FrameLayout.LayoutParams p=new android.widget.FrameLayout.LayoutParams(1,1);engineWeb.setAlpha(0f);frame.addView(engineWeb,p);engineWeb.loadUrl(LocalEngine.ORIGIN+"/local/index.html");});}catch(Exception e){runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()){finishRun();new AlertDialog.Builder(this).setTitle("Local engine package unavailable").setMessage("Install the complete signed R46 application, not the public build host.").setPositiveButton("Close",null).show();}});}});
     }
     private void prepareHtmlExport(){
-        if(busy||pendingExport!=null||isFinishing())return;
+        if(busy||preparingExport||pendingExport!=null||isFinishing())return;
         if(report==null){Toast.makeText(this,"Complete an assessment before exporting",Toast.LENGTH_LONG).show();return;}
-        // Snapshot validated result before the document picker opens. Personal holding is opt-in.
-        final JSONObject snapshot;try{snapshot=workspacePayload();}catch(Exception e){Toast.makeText(this,"Report preparation failed",Toast.LENGTH_LONG).show();return;}
-        web.evaluateJavascript("window.exportContext()", raw->{
+        preparingExport=true;
+        Toast.makeText(this,"Preparing script-free analysis report…",Toast.LENGTH_SHORT).show();
+        web.evaluateJavascript("window.buildStaticReport()", raw->{
+            preparingExport=false;
             if(isFinishing()||isDestroyed()||pendingExport!=null)return;
             try{
-                JSONObject meta=new JSONObject().put("report_only",true).put("exported_at",java.time.Instant.now().toString());
-                JSONObject context=raw!=null&&raw.startsWith("{")?new JSONObject(raw):new JSONObject();
-                JSONObject holding=context.optJSONObject("holding");
-                if(holding!=null){double entry=holding.optDouble("entry"),stop=holding.optDouble("stop"),target=holding.optDouble("target");if(Double.isFinite(entry)&&Double.isFinite(stop)&&Double.isFinite(target)&&entry>0&&stop>0&&target>stop)meta.put("holding",new JSONObject().put("entry",entry).put("stop",stop).put("target",target));}
-                snapshot.put("export_meta",meta);pendingExport=HtmlReport.build(assetHtml,snapshot.toString());
+                Object value=new JSONTokener(raw==null?"null":raw).nextValue();
+                if(!(value instanceof String))throw new IllegalArgumentException("Report renderer failed");
+                pendingExport=HtmlReport.validate((String)value,hash);
                 Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("text/html");i.putExtra(Intent.EXTRA_TITLE,HtmlReport.filename(symbol,capture.optString("captured_at_utc")));startActivityForResult(i,EXPORT);
-            }catch(Exception e){pendingExport=null;Toast.makeText(this,"Could not prepare HTML report",Toast.LENGTH_LONG).show();}
+            }catch(Exception e){pendingExport=null;Toast.makeText(this,"Could not prepare static HTML report",Toast.LENGTH_LONG).show();}
         });
     }
     private void saveHtmlExport(int result,Intent data){
