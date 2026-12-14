@@ -23,7 +23,8 @@ import java.security.MessageDigest;
 
 /** Read-only workspace, isolated from provider WebView. Local runtime performs locked analysis; no trading authority. */
 public final class WorkspaceActivity extends Activity {
-    private static final int IMPORT=451;
+    private static final int IMPORT=451, EXPORT=452;
+    private byte[] pendingExport;
     private WebView web;
     private JSONObject capture,catalog,report;
     private String hash,symbol,assetHtml;
@@ -45,11 +46,12 @@ public final class WorkspaceActivity extends Activity {
             assetHtml=asset("workspace.html").replace("/* EDU_RENDERER */",asset("edu-drawLayers.js"));
         }catch(Exception e){Toast.makeText(this,"Cannot open verified local capture",Toast.LENGTH_LONG).show();finish();return;}
         web=new WebView(this);web.setFitsSystemWindows(true);WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setBlockNetworkLoads(true);s.setDomStorageEnabled(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setJavaScriptCanOpenWindowsAutomatically(false);s.setSupportMultipleWindows(false);s.setSafeBrowsingEnabled(true);
-        web.setWebViewClient(new WebViewClient(){@Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){if(!r.isForMainFrame())return true;Uri u=r.getUrl();if("sta-workspace".equals(u.getScheme())){if("close".equals(u.getHost()))finish();else if("assess".equals(u.getHost())){runLocal(new JSONObject());}else if("import".equals(u.getHost())){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,IMPORT);}}return true;}
+        web.setWebViewClient(new WebViewClient(){@Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){if(!r.isForMainFrame())return true;Uri u=r.getUrl();if("sta-workspace".equals(u.getScheme())){if("close".equals(u.getHost()))finish();else if("assess".equals(u.getHost())){runLocal(new JSONObject());}else if("export".equals(u.getHost())){prepareHtmlExport();}else if("import".equals(u.getHost())){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,IMPORT);}}return true;}
             @Override public void onPageFinished(WebView v,String url){if(!loaded){loaded=true;send();if(getIntent().getBooleanExtra("offer_analysis",false))runLocal(new JSONObject());}}
         });frame=new android.widget.FrameLayout(this);frame.addView(web,new android.widget.FrameLayout.LayoutParams(-1,-1));setContentView(frame);web.loadDataWithBaseURL("https://workspace.invalid/",assetHtml,"text/html","UTF-8",null);
     }
-    private void send(){if(!loaded||web==null)return;try{JSONObject p=new JSONObject();p.put("capture",capture);p.put("catalog",catalog);p.put("capture_sha256",hash);p.put("report",report==null?JSONObject.NULL:report);web.evaluateJavascript("window.receiveWorkspace("+jsString(p.toString())+")",null);}catch(Exception e){Toast.makeText(this,"Workspace data could not be presented",Toast.LENGTH_LONG).show();}}
+    private JSONObject workspacePayload() throws JSONException {JSONObject p=new JSONObject();p.put("capture",capture);p.put("catalog",catalog);p.put("capture_sha256",hash);p.put("report",report==null?JSONObject.NULL:report);return p;}
+    private void send(){if(!loaded||web==null)return;try{JSONObject p=workspacePayload();web.evaluateJavascript("window.receiveWorkspace("+jsString(p.toString())+")",null);}catch(Exception e){Toast.makeText(this,"Workspace data could not be presented",Toast.LENGTH_LONG).show();}}
     private JSONObject validateResult(byte[] bytes)throws Exception{
         if(bytes.length>8*1024*1024)throw new Exception("Result too large");JSONObject r=new JSONObject(new String(bytes,StandardCharsets.UTF_8));
         if(!"AT-STA-R45-READONLY-RESULT-1".equals(r.optString("schema"))||!symbol.equals(r.optString("symbol"))||!hash.equals(r.optString("source_sha256"))||!"NONE".equals(r.optString("authorization"))||r.optBoolean("execution_eligible",true)||r.optBoolean("production_eligible",true))throw new Exception("Result identity or authority mismatch");return r;
@@ -64,7 +66,31 @@ public final class WorkspaceActivity extends Activity {
             public void fail(String s){if(!busy||isFinishing()||isDestroyed())return;finishRun();if(s.contains("FINANCIAL_SCOPE_REVIEW_REQUIRED")){scopeFallback();return;}new AlertDialog.Builder(WorkspaceActivity.this).setTitle("Local assessment unavailable").setMessage(s.substring(0,Math.min(400,s.length()))).setPositiveButton("Close",null).show();}
         });runOnUiThread(()->{if(isFinishing()||isDestroyed())return;engineWeb=local.create();android.widget.FrameLayout.LayoutParams p=new android.widget.FrameLayout.LayoutParams(1,1);engineWeb.setAlpha(0f);frame.addView(engineWeb,p);engineWeb.loadUrl(LocalEngine.ORIGIN+"/local/index.html");});}catch(Exception e){runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()){finishRun();new AlertDialog.Builder(this).setTitle("Local engine package unavailable").setMessage("Install the complete signed R46 application, not the public build host.").setPositiveButton("Close",null).show();}});}});
     }
-    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request!=IMPORT||result!=RESULT_OK||data==null||data.getData()==null)return;
+    private void prepareHtmlExport(){
+        if(busy||pendingExport!=null||isFinishing())return;
+        if(report==null){Toast.makeText(this,"Complete an assessment before exporting",Toast.LENGTH_LONG).show();return;}
+        // Snapshot validated result before the document picker opens. Personal holding is opt-in.
+        final JSONObject snapshot;try{snapshot=workspacePayload();}catch(Exception e){Toast.makeText(this,"Report preparation failed",Toast.LENGTH_LONG).show();return;}
+        web.evaluateJavascript("window.exportContext()", raw->{
+            if(isFinishing()||isDestroyed()||pendingExport!=null)return;
+            try{
+                JSONObject meta=new JSONObject().put("report_only",true).put("exported_at",java.time.Instant.now().toString());
+                JSONObject context=raw!=null&&raw.startsWith("{")?new JSONObject(raw):new JSONObject();
+                JSONObject holding=context.optJSONObject("holding");
+                if(holding!=null){double entry=holding.optDouble("entry"),stop=holding.optDouble("stop"),target=holding.optDouble("target");if(Double.isFinite(entry)&&Double.isFinite(stop)&&Double.isFinite(target)&&entry>0&&stop>0&&target>stop)meta.put("holding",new JSONObject().put("entry",entry).put("stop",stop).put("target",target));}
+                snapshot.put("export_meta",meta);pendingExport=HtmlReport.build(assetHtml,snapshot.toString());
+                Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("text/html");i.putExtra(Intent.EXTRA_TITLE,HtmlReport.filename(symbol,capture.optString("captured_at_utc")));startActivityForResult(i,EXPORT);
+            }catch(Exception e){pendingExport=null;Toast.makeText(this,"Could not prepare HTML report",Toast.LENGTH_LONG).show();}
+        });
+    }
+    private void saveHtmlExport(int result,Intent data){
+        byte[] bytes=pendingExport;pendingExport=null;
+        if(result!=RESULT_OK||data==null||data.getData()==null)return;
+        if(bytes==null){Toast.makeText(this,"Export session expired; reopen Reports and retry",Toast.LENGTH_LONG).show();return;}
+        final Uri uri=data.getData();
+        executor.submit(()->{try{new CaptureExport(this).writeAndVerify(uri,bytes);runOnUiThread(()->Toast.makeText(this,"Complete analysis HTML saved",Toast.LENGTH_LONG).show());}catch(Exception e){runOnUiThread(()->Toast.makeText(this,"HTML export failed; choose a writable document",Toast.LENGTH_LONG).show());}});
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==EXPORT){saveHtmlExport(result,data);return;}if(request!=IMPORT||result!=RESULT_OK||data==null||data.getData()==null)return;
         try(InputStream in=getContentResolver().openInputStream(data.getData())){report=validateResult(ExportBytes.read(in));send();Toast.makeText(this,"Matching research result imported (read-only)",Toast.LENGTH_LONG).show();}catch(Exception e){Toast.makeText(this,"Result rejected: expected matching capture and read-only result schema",Toast.LENGTH_LONG).show();}
     }
     @Override protected void onDestroy(){executor.shutdownNow();if(progress!=null)progress.dismiss();clearEngine();if(web!=null){web.destroy();web=null;}super.onDestroy();}
