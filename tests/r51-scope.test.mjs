@@ -1,0 +1,10 @@
+import {resolveScope} from '../app/src/main/assets/local/scope-resolver.mjs';
+import assert from 'node:assert/strict';
+const page=(category,metric,years)=>({category,requested_view:'annual',probe:{direct_tables:[{kind:'direct_css_statement',rows:[{metric,cells:years.map(period=>({period,status:'DISPLAYED',display_number:{value:1}}))}]}]}});
+const raw=(pages)=>({captured_at_utc:'2026-12-13T00:00:00Z',financial_capture:{pages}});
+let income=page('income-statement','Gross profit',['2024','2025','2027']),balance=page('balance-sheet','Total assets',['2024','2025','2027']);
+let r=resolveScope(raw([income,balance]),'Basic Resources');assert.equal(r.year,'2025');assert.equal(r.sector,'NON_FINANCIAL');assert.equal(r.sector_basis,'OBSERVED_STATEMENT_METRICS');
+r=resolveScope(raw([page('income-statement','Total revenue',['2025']),balance]),'Basic Resources');assert.equal(r.sector_basis,'REGISTERED_EGX_COMPANY_SECTOR');assert.equal(r.year,'2025');
+r=resolveScope(raw([page('income-statement','Total revenue',['2025']),balance]),'Banks');assert.equal(r.sector,'BANK');
+assert.equal(resolveScope(raw([income,balance]),'Banks').reason,'CONFLICTING_SECTOR_EVIDENCE');assert.equal(resolveScope(raw([income]),'Basic Resources').reason,'COMMON_ANNUAL_PERIOD_UNAVAILABLE');assert.equal(resolveScope(raw([]),'Banks').status,'UNAVAILABLE');assert.equal(resolveScope(raw([page('income-statement','Total revenue',['2025']),balance]),'Non-bank Financial Services').reason,'SECTOR_EVIDENCE_UNAVAILABLE');
+let lock=page('income-statement','Gross profit',['2025']);lock.probe.direct_tables[0].rows[0].cells[0].status='LOCKED';assert.equal(resolveScope(raw([lock,balance]),'Basic Resources').status,'UNAVAILABLE');console.log('PASS: 11 scope assertions (observed period, registry fallback, future year rejection, ambiguous and missing evidence)');

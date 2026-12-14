@@ -1,17 +1,17 @@
 package com.stockanalyser.privateapp;
-
 import java.nio.charset.StandardCharsets;
-import java.util.Base64;
+import java.util.regex.Pattern;
 
-/** Standalone offline report, using only the validated workspace snapshot. */
+/** Final gate for a rendered, inert stock report. Never embeds application source or raw state. */
 public final class HtmlReport {
-    private static final String MARKER="/* STA_REPORT_BOOTSTRAP */";
     private HtmlReport() {}
-    public static byte[] build(String template, String json) {
-        if (template==null || json==null || template.indexOf(MARKER)<0 || template.indexOf(MARKER)!=template.lastIndexOf(MARKER))
-            throw new IllegalArgumentException("Invalid report template");
-        String encoded=Base64.getEncoder().encodeToString(json.getBytes(StandardCharsets.UTF_8));
-        return template.replace(MARKER,"window.receiveWorkspace('"+encoded+"');").getBytes(StandardCharsets.UTF_8);
+    private static final Pattern ACTIVE=Pattern.compile("(?is)<\\s*(?:script|iframe|object|embed|form|input|button|select|textarea|link|base|img|audio|video|foreignObject|use|animate|set)\\b|\\son[a-z]+\\s*=|\\s(?:src|srcdoc|xlink:href)\\s*=|\\shref\\s*=\\s*['\"](?!#)|@import\\b|url\\s*\\(");
+    public static byte[] validate(String html, String captureHash) {
+        if(html==null || captureHash==null || !captureHash.matches("[a-fA-F0-9]{64}") || html.length()>12*1024*1024
+           || !html.startsWith("<!doctype html>") || !html.contains("script-src 'none'") || !html.contains("id=\"provenance\"")
+           || !html.contains(captureHash) || ACTIVE.matcher(html).find())
+            throw new IllegalArgumentException("Invalid static report");
+        return html.getBytes(StandardCharsets.UTF_8);
     }
     public static String filename(String symbol, String captured) {
         String ticker=symbol==null?"Stock":symbol.replaceFirst("^.*:","").replaceAll("[^A-Za-z0-9._-]","_");

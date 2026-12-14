@@ -23,7 +23,8 @@ import java.util.Locale;
 /** R40: coverage-first trading; PC-style destination/readiness/structure separation on Android. */
 public final class MainActivity extends Activity {
     private static final String LOCAL="file:///android_asset/home.html", SIGNIN="https://www.tradingview.com/accounts/signin/";
-    private static final int EXPORT=307;
+    private static final int EXPORT=307, HOME_IMPORT=308;
+    private CaptureCatalog library; private String activeHash="", homeStatus="idle", homeMessage="Select a registered company."; private boolean homeLoaded,workspaceOpen;
     private WebView home,provider;
     private LinearLayout work;
     private TextView status,detail,report;
@@ -67,11 +68,11 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state){super.onCreate(state);
         captureExport=new CaptureExport(this);
         String script;
-        try{registry=new JSONObject(asset("registry.json"));script=asset("daily-observer.js");financeScript=asset("financial-mobile.js");financeProbeScript=asset("financial-probe-mobile.js");supplementScript=asset("financial-supplement.js");unifiedScript=asset("financial-unified.js");qualificationScript=asset("financial-qualification.js");financialPlan=readFinancialPlan();}
+        try{registry=new JSONObject(asset("registry.json"));script=asset("daily-observer.js");financeScript=asset("financial-mobile.js");financeProbeScript=asset("financial-probe-mobile.js");supplementScript=asset("financial-supplement.js");unifiedScript=asset("financial-unified.js");qualificationScript=asset("financial-qualification.js");financialPlan=readFinancialPlan();library=new CaptureCatalog(this,registry);}
         catch(Exception e){TextView err=new TextView(this);err.setText("Bundled acquisition assets unavailable");setContentView(err);return;}
         FrameLayout root=new FrameLayout(this);root.setFitsSystemWindows(true);setContentView(root);
         home=new WebView(this);configure(home,true);home.getSettings().setBlockNetworkLoads(true);root.addView(home,new FrameLayout.LayoutParams(-1,-1));
-        home.setWebViewClient(new WebViewClient(){@Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){Uri u=r.getUrl();if(r.isForMainFrame()&&"sta-action".equals(u.getScheme())&&"start".equals(u.getHost())){String s=u.getQueryParameter("symbol");if(s!=null&&registry.has(s))begin(s);}return true;}});
+        home.setWebViewClient(new WebViewClient(){@Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){Uri u=r.getUrl();if(r.isForMainFrame()&&"sta-action".equals(u.getScheme()))handleHome(u);return true;} @Override public void onPageFinished(WebView v,String url){if(LOCAL.equals(url)){homeLoaded=true;sendHome();}}});
         work=new LinearLayout(this);work.setOrientation(LinearLayout.VERTICAL);work.setBackgroundColor(Color.rgb(244,247,250));root.addView(work,new FrameLayout.LayoutParams(-1,-1));
         TextView heading=text("Stock Analyser  ·  Osama Amin™",20);heading.setTextColor(Color.WHITE);heading.setBackgroundColor(Color.rgb(18,43,71));work.addView(heading);
         status=text("",19);work.addView(status);detail=text("",14);work.addView(detail);
@@ -140,22 +141,26 @@ public final class MainActivity extends Activity {
             @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){providerDead=true;navEpoch++;probeEpoch++;captureBusy=false;providerFrame.removeView(v);v.destroy();if(phase.equals("financial"))stopFinancial("provider_renderer_gone");else if(active())fail("Provider renderer stopped. Restart Stock Analyser to acquire again.");return true;}
         });
         CookieManager.getInstance().setAcceptCookie(true);CookieManager.getInstance().setAcceptThirdPartyCookies(provider,false);
-        work.setVisibility(View.GONE);home.loadUrl(LOCAL);
-        if(state!=null&&state.getBoolean("completed_capture")){
-            try{
-                JSONObject saved=new JSONObject(new String(captureExport.readLatest(),StandardCharsets.UTF_8));
-                String sym=state.getString("captured_symbol","");
-                if(registry.has(sym)&&("EGX:"+sym).equals(saved.optString("requested_symbol"))){
-                    selected=sym;home.setVisibility(View.GONE);work.setVisibility(View.VISIBLE);provider.setVisibility(View.GONE);accept(saved,true);
-                }
-            }catch(Exception ex){Toast.makeText(this,"Could not restore saved capture. Acquire again.",Toast.LENGTH_LONG).show();}
-        }
+        work.setVisibility(View.GONE);restoreHome();home.loadUrl(LOCAL);
     }
+    private android.content.SharedPreferences homePrefs(){return getSharedPreferences("home-r51",MODE_PRIVATE);}
+    private void rememberHome(){homePrefs().edit().putString("selected",selected).putString("active",activeHash).apply();}
+    private void restoreHome(){selected=homePrefs().getString("selected","");if(!registry.has(selected))selected="";activeHash=homePrefs().getString("active","");try{if(!activeHash.isEmpty()&&!selected.equals(library.summary(activeHash,false).optString("symbol")))activeHash="";}catch(Exception e){activeHash="";}if(!activeHash.isEmpty()){homeStatus="finished";homeMessage="Saved capture loaded; acquisition date unchanged.";}else if(!selected.isEmpty())homeMessage="Ready for a new acquisition.";}
+    private void recent(String ticker){try{JSONArray old=new JSONArray(homePrefs().getString("recent","[]")),next=new JSONArray().put(ticker);for(int i=0;i<old.length()&&next.length()<6;i++){String v=old.optString(i);if(registry.has(v)&&!v.equals(ticker))next.put(v);}homePrefs().edit().putString("recent",next.toString()).apply();}catch(Exception ignored){}}
+    private void sendHome(){if(!homeLoaded||home==null||library==null||isFinishing()||isDestroyed())return;try{JSONObject state=new JSONObject().put("selected",selected).put("status",homeStatus).put("message",homeMessage).put("recent",new JSONArray(homePrefs().getString("recent","[]"))).put("captures",library.list(selected));JSONObject a=null;if(!activeHash.isEmpty())try{a=library.summary(activeHash,true);}catch(Exception ignored){}state.put("active",a==null?JSONObject.NULL:a);JSONObject ready=new JSONObject();if(a!=null){try{String digest=asset("private-engine.sha256").trim();JSONObject result=new JSONObject(new String(new AssessmentCache(this,activeHash,digest).load(),StandardCharsets.UTF_8));if(activeHash.equals(result.optString("source_sha256"))&&("EGX:"+selected).equals(result.optString("symbol"))){JSONObject independent=result.optJSONObject("independent");String technical=independent==null?"Unavailable":independent.optString("technical","Unavailable"),fund=independent==null?"Unavailable":independent.optString("fundamental","Unavailable");ready.put("2","Assessment available").put("3",technical).put("4",fund);for(int i=5;i<=9;i++)ready.put(String.valueOf(i),result.optString("integrated_status","Unavailable"));a.put("analysis",result.optString("integrated_status","Unavailable"));}}catch(Exception ignored){}}state.put("readiness",ready);String b=android.util.Base64.encodeToString(state.toString().getBytes(StandardCharsets.UTF_8),android.util.Base64.NO_WRAP);home.evaluateJavascript("window.receiveHome('"+b+"')",null);}catch(Exception ignored){}}
+    private void showHome(){work.setVisibility(View.GONE);home.setVisibility(View.VISIBLE);home.bringToFront();sendHome();}
+    private void selectHome(String ticker){if(!registry.has(ticker))return;if(!ticker.equals(selected)){selected=ticker;activeHash="";homeStatus="idle";homeMessage="Ready for a new acquisition.";}recent(ticker);rememberHome();sendHome();}
+    private void loadHome(String hash)throws Exception{JSONObject info=library.summary(hash,false);if(!selected.equals(info.getString("symbol")))throw new java.io.IOException("Capture belongs to another company");activeHash=hash;homeStatus="finished";homeMessage="Saved capture loaded; no new acquisition.";rememberHome();sendHome();}
+    private void openRoute(int screen){if(workspaceOpen||screen<2||screen>10)return;if(activeHash.isEmpty()){Toast.makeText(this,"Acquire or load a capture first",Toast.LENGTH_LONG).show();return;}try{byte[] b=library.read(activeHash);captureExport.saveLatest(b);workspaceOpen=true;startActivity(new Intent(this,WorkspaceActivity.class).putExtra("symbol",selected).putExtra("capture_hash",activeHash).putExtra("screen",screen).putExtra("offer_analysis",true));}catch(Exception e){workspaceOpen=false;Toast.makeText(this,"Saved capture unavailable",Toast.LENGTH_LONG).show();}}
+    private void importCapture(Uri uri){try(InputStream in=getContentResolver().openInputStream(uri)){byte[] bytes=ExportBytes.read(in);String hash=library.save(bytes);JSONObject info=library.summary(hash,false);selectHome(info.getString("symbol"));loadHome(hash);Toast.makeText(this,"Saved original capture; analysis not yet run",Toast.LENGTH_LONG).show();}catch(Exception e){Toast.makeText(this,"Capture rejected: identity or data invalid",Toast.LENGTH_LONG).show();}}
+    private void exportCapture(String hash)throws Exception{JSONObject info=library.summary(hash,false);if(!selected.equals(info.getString("symbol")))return;byte[] b=library.read(hash);captureExport.savePending(b);setExportBusy(true);Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,selected+"_"+info.getString("date").substring(0,10)+"_"+hash.substring(0,8)+".json");startActivityForResult(i,EXPORT);}
+    private void handleHome(Uri uri){String action=uri.getHost();if(action==null||exportBusy||workspaceOpen)return;if("cancel".equals(action)){if(active())returnHome();return;}if(active())return;try{String ticker=uri.getQueryParameter("symbol"),hash=uri.getQueryParameter("hash");switch(action){case "select":selectHome(ticker==null?"":ticker);break;case "start":if(ticker!=null&&registry.has(ticker)&&ticker.equals(selected)){recent(ticker);begin(ticker);}break;case "load":loadHome(hash);break;case "route":openRoute(Integer.parseInt(uri.getQueryParameter("screen")));break;case "import":{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,HOME_IMPORT);break;}case "export":exportCapture(hash);break;case "delete":{JSONObject info=library.summary(hash,false);if(!selected.equals(info.getString("symbol")))return;new android.app.AlertDialog.Builder(this).setTitle("Delete saved capture?").setMessage(info.optString("date")+". This deletes the local capture only.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->{try{library.delete(hash);if(hash.equals(activeHash)){activeHash="";homeStatus="idle";homeMessage="Capture deleted.";rememberHome();}sendHome();}catch(Exception e){Toast.makeText(this,"Could not delete capture",Toast.LENGTH_LONG).show();}}).show();break;}default:break;}}catch(Exception e){Toast.makeText(this,"Home action unavailable",Toast.LENGTH_LONG).show();}}
     private TextView text(String val,int sp){TextView t=new TextView(this);t.setText(val);t.setTextSize(sp);t.setTextColor(Color.rgb(23,37,54));t.setPadding(18,12,18,12);return t;}
     private void configure(WebView w,boolean local){WebSettings s=w.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(!local);s.setAllowContentAccess(false);s.setAllowFileAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setJavaScriptCanOpenWindowsAutomatically(false);s.setSupportMultipleWindows(false);s.setSafeBrowsingEnabled(true);}
     private void begin(String sym){
         openWorkspace.setVisibility(View.GONE);
         if(providerDead){Toast.makeText(this,"Provider renderer stopped. Restart Stock Analyser before a new acquisition.",Toast.LENGTH_LONG).show();return;}
+        activeHash="";rememberHome();
         chartUrl=registry.optString(sym,"");if(!allowed(chartUrl)||!("EGX:"+sym).equals(Uri.parse(chartUrl).getQueryParameter("symbol")))return;
         selected=sym;generation++;navEpoch++;phase="manual";exportJson="";captureBusy=false;tradingPending=null;financePages=new JSONArray();rangeAttempted=false;rangeAttemptAt=0;stable=0;lastSignature="";
         home.setVisibility(View.GONE);work.setVisibility(View.VISIBLE);providerFrame.setVisibility(View.VISIBLE);provider.setVisibility(View.VISIBLE);resultScroll.setVisibility(View.GONE);export.setVisibility(View.GONE);chooseExport.setVisibility(View.GONE);
@@ -184,12 +189,15 @@ public final class MainActivity extends Activity {
     private void showProgress(int step,String message){
         providerFrame.setVisibility(View.VISIBLE);provider.setVisibility(View.VISIBLE);loadingPanel.setVisibility(View.VISIBLE);
         progressBar.setIndeterminate(true);progressBar.setProgress(step);progressLabel.setText(message+"  ("+step+"/"+progressBar.getMax()+" completed)");manualControls.setVisibility(View.GONE);
+        // Keep provider attached and visible behind Home during automatic acquisition.
+        homeStatus="acquiring";homeMessage=message;home.setVisibility(View.VISIBLE);home.bringToFront();sendHome();
     }
     private void scheduleAcquisition(){acquisitionClock.removeCallbacks(acquisitionPoll);if(foreground&&active()&&(automatic||phase.equals("financial")))acquisitionClock.postDelayed(acquisitionPoll,1500);}
     private void manualFallback(String message){
         if(!phase.equals("manual"))return;
         automatic=false;captureBusy=false;acquisitionClock.removeCallbacks(acquisitionPoll);loadingPanel.setVisibility(View.GONE);manualControls.setVisibility(View.VISIBLE);manualCapture.setEnabled(true);
         detail.setText(message+" Select 1 year in 1 day intervals, then Capture. Login only if requested by the provider.");
+        homeStatus="attention";homeMessage=message;work.bringToFront();sendHome();
     }
     private java.util.List<FinancialRun.Stage> readFinancialPlan() throws Exception {
         JSONObject config=new JSONObject(asset("financial-stages.json"));JSONArray rows=config.getJSONArray("stages");
@@ -419,10 +427,12 @@ public final class MainActivity extends Activity {
         JSONObject financial=x.optJSONObject("financial_capture");
         if(financial!=null){status.setText((financial.optInt("pages_with_any_numerical_values")<6?"Partial acquisition · EGX:":"Acquisition finished · EGX:")+selected);detail.append("\nFinancial pages with displayed values: "+financial.optInt("pages_with_any_numerical_values")+"/6 · "+financial.optString("status"));JSONArray fp=financial.optJSONArray("pages");if(fp!=null)for(int i=0;i<fp.length();i++){JSONObject p=fp.optJSONObject(i);if(p!=null)out.append(p.optString("category")).append(": ").append(p.optString("status")).append("\n");}report.setText(out.toString());}
         detail.append("\nTarget: 1 year daily · actual coverage shown below.\nCoverage: "+HistoryPolicy.displayCoverage(false)+"\nJSON ready: "+ExportBytes.encode(exportJson).length+" bytes.");
-        if(!restoring)openWorkspace.performClick();
+        if(!restoring){
+            try{byte[] bytes=ExportBytes.encode(exportJson);activeHash=library.save(bytes);captureExport.saveLatest(bytes);rememberHome();homeStatus="finished";homeMessage="Capture saved with observed coverage limitations";showHome();openRoute(2);}catch(Exception e){homeStatus="attention";homeMessage="Capture saved only in memory; use verified JSON export before leaving.";work.bringToFront();detail.append("\nCapture catalog write failed: "+e.getClass().getSimpleName());}
+        }
     }
-    private void fail(String msg){openWorkspace.setVisibility(View.GONE);acquisitionClock.removeCallbacks(acquisitionPoll);loadingPanel.setVisibility(View.GONE);providerFrame.setVisibility(View.GONE);manualControls.setVisibility(View.GONE);phase="blocked";generation++;captureBusy=false;if(!providerDead){provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);}status.setText("Acquisition not verified");detail.setText(msg+"\n"+detail.getText());exportJson="";export.setVisibility(View.GONE);chooseExport.setVisibility(View.GONE);back.setText("Back to stocks");}
-    private void returnHome(){acquisitionClock.removeCallbacks(acquisitionPoll);automatic=false;loadingPanel.setVisibility(View.GONE);providerFrame.setVisibility(View.GONE);manualControls.setVisibility(View.GONE);phase="idle";generation++;navEpoch++;captureBusy=false;if(!providerDead){provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);}CookieManager.getInstance().flush();work.setVisibility(View.GONE);home.setVisibility(View.VISIBLE);}
+    private void fail(String msg){openWorkspace.setVisibility(View.GONE);acquisitionClock.removeCallbacks(acquisitionPoll);loadingPanel.setVisibility(View.GONE);providerFrame.setVisibility(View.GONE);manualControls.setVisibility(View.GONE);phase="blocked";generation++;captureBusy=false;if(!providerDead){provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);}status.setText("Acquisition not verified");detail.setText(msg+"\n"+detail.getText());exportJson="";export.setVisibility(View.GONE);chooseExport.setVisibility(View.GONE);back.setText("Back to stocks");homeStatus="failed";homeMessage=msg;showHome();}
+    private void returnHome(){acquisitionClock.removeCallbacks(acquisitionPoll);automatic=false;loadingPanel.setVisibility(View.GONE);providerFrame.setVisibility(View.GONE);manualControls.setVisibility(View.GONE);phase="idle";generation++;navEpoch++;captureBusy=false;if(!providerDead){provider.stopLoading();provider.loadUrl("about:blank");provider.setVisibility(View.GONE);}CookieManager.getInstance().flush();homeStatus="cancelled";homeMessage="Acquisition cancelled; saved captures retained.";showHome();}
     private byte[] currentExport()throws Exception{
         if(!"complete".equals(phase))throw new java.io.IOException("No completed capture");
         byte[] bytes=ExportBytes.encode(exportJson);
@@ -463,7 +473,7 @@ public final class MainActivity extends Activity {
         }catch(Exception ex){showExportMessage("Could not prepare export. Capture retained.");}
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
-        super.onActivityResult(request,result,data);if(request!=EXPORT)return;
+        super.onActivityResult(request,result,data);if(request==HOME_IMPORT){if(result==RESULT_OK&&data!=null&&data.getData()!=null)importCapture(data.getData());return;}if(request!=EXPORT)return;
         if(result!=RESULT_OK||data==null||data.getData()==null){captureExport.clearPending();showExportMessage("Export cancelled.");return;}
         final Uri destination=data.getData();setExportBusy(true);
         new Thread(()->{
@@ -478,8 +488,8 @@ public final class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state){
         state.putBoolean("completed_capture","complete".equals(phase)&&!exportJson.isEmpty());state.putString("captured_symbol",selected);super.onSaveInstanceState(state);
     }
-    @Override protected void onResume(){super.onResume();foreground=true;scheduleAcquisition();}
+    @Override protected void onResume(){super.onResume();foreground=true;workspaceOpen=false;scheduleAcquisition();if(!active())sendHome();}
     @Override protected void onPause(){foreground=false;acquisitionClock.removeCallbacks(acquisitionPoll);CookieManager.getInstance().flush();super.onPause();}
-    @Override public void onBackPressed(){if(exportBusy)return;if(work!=null&&work.getVisibility()==View.VISIBLE)returnHome();else super.onBackPressed();}
+    @Override public void onBackPressed(){if(exportBusy)return;if(active()||work!=null&&work.getVisibility()==View.VISIBLE)returnHome();else super.onBackPressed();}
     @Override protected void onDestroy(){phase="idle";generation++;acquisitionClock.removeCallbacksAndMessages(null);if(provider!=null&&!providerDead)provider.destroy();if(home!=null)home.destroy();super.onDestroy();}
 }

@@ -1,7 +1,7 @@
-name: Build Stock Analyser R48 HTML Export APK
+name: Build Stock Analyser R51 HTML Export APK
 on:
   push:
-    branches: [development/r48]
+    branches: [development/r51]
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,6 +41,11 @@ jobs:
         run: |
           javac --release 17 -d build-policy-tests app/src/main/java/com/stockanalyser/privateapp/HtmlReport.java tests/HtmlReportTest.java
           java -cp build-policy-tests com.stockanalyser.privateapp.HtmlReportTest
+      - name: Run report transfer and automatic scope tests
+        run: |
+          javac --release 17 -d build-policy-tests app/src/main/java/com/stockanalyser/privateapp/ReportTransfer.java tests/ReportTransferTest.java
+          java -cp build-policy-tests com.stockanalyser.privateapp.ReportTransferTest
+          node tests/r51-scope.test.mjs
       - name: Run mobile daily collector tests
         run: node tests/daily-collector.test.cjs
       - name: Run R40 acquisition fixtures
@@ -89,10 +94,10 @@ jobs:
           assert 'trading.put("trading_observation",observation)' in new[start:end]
           print('R43 application source preserved except additive chart provenance.')
           PY
-      - name: Verify R44 acquisition source preservation and R46 boundary
+      - name: Verify R48 acquisition source preservation and R51 boundary
         run: |
-          git fetch --no-tags origin f464764793b5131ec9084f4810833c01a59adaa0
-          python tests/r46-preservation.py
+          git fetch --no-tags origin 453180d2a8c35f30eefd85e8058a03802e870017
+          python tests/r51-preservation.py
           node tests/r46-workspace.test.cjs
       - name: Run R43 lifecycle and scheduler tests
         run: |
@@ -116,16 +121,16 @@ jobs:
           python /tmp/sta-r421/tests/r421-final.py
       - name: Run R43 unified browser and integration fixtures
         run: python tests/r43-unified.py
-      - name: Archive exact R48 source
+      - name: Archive exact R51 source
         run: |
-          git archive --format=zip --prefix=Stock-Analyser-R48/ --output=R48-Android-Source.zip HEAD
-          sha256sum R48-Android-Source.zip > R48-SOURCE-SHA256.txt
+          git archive --format=zip --prefix=Stock-Analyser-R51/ --output=R51-Android-Source.zip HEAD
+          sha256sum R51-Android-Source.zip > R51-SOURCE-SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: R48-exact-source
+          name: R51-exact-source
           path: |
-            R48-Android-Source.zip
-            R48-SOURCE-SHA256.txt
+            R51-Android-Source.zip
+            R51-SOURCE-SHA256.txt
       - name: Compile and lint Android app
         run: |
           set -o pipefail
@@ -138,18 +143,18 @@ jobs:
           APK=app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
           mkdir -p delivery
-          cp "$APK" delivery/Stock_Analyser_R48_Public_Host.apk
+          cp "$APK" delivery/Stock_Analyser_R51_Public_Host.apk
           "$BT/apksigner" verify --verbose --print-certs "$APK" | tee delivery/signature.txt
           "$BT/zipalign" -c -P 16 -v 4 "$APK" > delivery/alignment.txt
           "$BT/aapt2" dump badging "$APK" | tee delivery/package.txt
-          grep -F "package: name='com.stockanalyser.privateapp.r48' versionCode='54'" delivery/package.txt
+          grep -F "package: name='com.stockanalyser.privateapp.r51' versionCode='57'" delivery/package.txt
           grep -Ex "minSdkVersion:'26'|sdkVersion:'26'" delivery/package.txt
           grep -F "targetSdkVersion:'35'" delivery/package.txt
-          (cd delivery && sha256sum Stock_Analyser_R48_Public_Host.apk > SHA256SUMS.txt)
+          (cd delivery && sha256sum Stock_Analyser_R51_Public_Host.apk > SHA256SUMS.txt)
       - name: Upload verified APK
         uses: actions/upload-artifact@v4
         with:
-          name: Stock-Analyser-R48-PUBLIC-HOST-ONLY
+          name: Stock-Analyser-R51-PUBLIC-HOST-ONLY
           path: delivery/
           if-no-files-found: error
       - name: Archive Android SDK signing tools for private assembly
@@ -161,17 +166,17 @@ jobs:
           cp "$BT/lib/apksigner.jar" sdk-tools/
           cp "$BT/zipalign" sdk-tools/
           if [ -d "$BT/lib64" ]; then cp -r "$BT/lib64/." sdk-tools/lib64/; fi
-          tar -czf R48-sdk-tools.tar.gz -C sdk-tools .
+          tar -czf R51-sdk-tools.tar.gz -C sdk-tools .
       - uses: actions/upload-artifact@v4
         with:
-          name: R48-private-assembly-tools
-          path: R48-sdk-tools.tar.gz
+          name: R51-private-assembly-tools
+          path: R51-sdk-tools.tar.gz
           if-no-files-found: error
       - name: Upload build diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Stock-Analyser-R48-build-diagnostics
+          name: Stock-Analyser-R51-build-diagnostics
           path: |
             build-log.txt
             app/build/reports/

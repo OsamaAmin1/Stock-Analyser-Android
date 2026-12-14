@@ -49,12 +49,16 @@ final class CaptureExport {
         try(InputStream in=resolver.openInputStream(uri)){ExportBytes.verify(in,bytes);}
     }
     @TargetApi(29)
-    String saveDownloads(byte[] bytes,String name)throws IOException{
+    String saveDownloads(byte[] bytes,String name)throws IOException{return saveDownloads(bytes,name,"application/json");}
+    @TargetApi(29)
+    String saveHtmlDownloads(byte[] bytes,String name)throws IOException{return saveDownloads(bytes,name,"text/html");}
+    @TargetApi(29)
+    private String saveDownloads(byte[] bytes,String name,String mime)throws IOException{
         if(Build.VERSION.SDK_INT<29)throw new IOException("Downloads collection unavailable");
         ExportBytes.require(bytes);
         ContentValues values=new ContentValues();
         values.put(MediaStore.Downloads.DISPLAY_NAME,name);
-        values.put(MediaStore.Downloads.MIME_TYPE,"application/json");
+        values.put(MediaStore.Downloads.MIME_TYPE,mime);
         values.put(MediaStore.Downloads.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/StockAnalyser");
         values.put(MediaStore.Downloads.IS_PENDING,1);
         Uri uri=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values);
