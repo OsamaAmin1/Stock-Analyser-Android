@@ -1,0 +1,73 @@
+name: Prepare R52.4 offline trading dependencies
+on:
+  push:
+    branches: [development/r524-vendor]
+    paths: ['.github/workflows/tce-offline-vendor.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  vendor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+      - name: Resolve exact public dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p tce-build
+          cd tce-build
+          cat > package.json <<'EOF'
+          {"name":"sta-tce-offline-build","version":"0.52.4","private":true,"dependencies":{"@luxalgo/vela":"0.11.7","@luxalgo/vela-pinets":"0.3.8","pinets":"0.13.1"}}
+          EOF
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Prepare offline vendor files and integrity manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd tce-build
+          mkdir -p offline-vendor/vendor offline-vendor/licenses
+          node --input-type=module <<'EOF'
+          import fs from 'node:fs';
+          import {createHash} from 'node:crypto';
+          const pins={'@luxalgo/vela':'0.11.7','@luxalgo/vela-pinets':'0.3.8','pinets':'0.13.1'};
+          const lock=JSON.parse(fs.readFileSync('package-lock.json','utf8'));
+          const inventory=[];
+          for(const [name,version] of Object.entries(pins)){
+            const dir='node_modules/'+name;
+            const pkg=JSON.parse(fs.readFileSync(dir+'/package.json','utf8'));
+            const entry=lock.packages[dir];
+            if(pkg.version!==version||entry.version!==version||!entry.integrity)throw Error('Pin mismatch: '+name);
+            inventory.push({name,version,license:pkg.license,integrity:entry.integrity});
+            for(const file of fs.readdirSync(dir).filter(x=>/^(license|notice|copying)/i.test(x))){
+              if(fs.statSync(dir+'/'+file).isFile())fs.copyFileSync(dir+'/'+file,'offline-vendor/licenses/'+name.replaceAll('/','_')+'_'+file);
+            }
+          }
+          const files=[];
+          for(const [name,file] of [['@luxalgo/vela','vela.global.min.js'],['@luxalgo/vela-pinets','vela-pinets.global.min.js']]){
+            const p='node_modules/'+name+'/dist/'+file;
+            const b=fs.readFileSync(p);
+            if(b.length<1000)throw Error('Bundle too small: '+file);
+            fs.copyFileSync(p,'offline-vendor/vendor/'+file);
+            files.push({file,bytes:b.length,sha256:createHash('sha256').update(b).digest('hex')});
+          }
+          fs.writeFileSync('offline-vendor/vendor/vendor-manifest.json',JSON.stringify({inventory,files},null,2));
+          console.log(JSON.stringify({inventory,files},null,2));
+          EOF
+          cp package.json package-lock.json offline-vendor/
+          node --check offline-vendor/vendor/vela.global.min.js
+          node --check offline-vendor/vendor/vela-pinets.global.min.js
+          cd offline-vendor
+          sha256sum vendor/*.js package-lock.json > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R524-offline-vendor-pinned
+          path: tce-build/offline-vendor/
+          if-no-files-found: error
+          retention-days: 90
