@@ -1,0 +1,74 @@
+name: Build R52.4 offline trading host
+on:
+  push:
+    branches: [development/r524-vendor]
+    paths: ['.github/workflows/build-r524.yml','app/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: actions/download-artifact@v4
+        with:
+          name: R524-offline-vendor-pinned
+          run-id: 51853520206
+          github-token: ${{ github.token }}
+          path: offline-vendor
+      - name: Verify and install offline bundles
+        run: |
+          cd offline-vendor
+          sha256sum -c SHA256SUMS.txt
+          cp -r vendor ../app/src/main/assets/tce/
+          cp -r licenses ../app/src/main/assets/tce/
+          cd ..
+          node --check app/src/main/assets/tce/app.js
+          node --check app/src/main/assets/tce/adapter.js
+      - name: Install Android SDK
+        run: |
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools'
+      - name: Compile and lint
+        run: |
+          set -o pipefail
+          gradle --no-daemon --stacktrace :app:assembleDebug :app:lintDebug 2>&1 | tee build-log.txt
+      - name: Verify APK
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          mkdir -p delivery/sdk-tools/lib64
+          cp "$APK" delivery/Stock_Analyser_R524_Public_Host.apk
+          "$BT/apksigner" verify --verbose "$APK"
+          "$BT/zipalign" -c -P 16 4 "$APK"
+          "$BT/aapt2" dump badging "$APK" > delivery/package.txt
+          grep -F "package: name='com.stockanalyser.privateapp.r524' versionCode='58'" delivery/package.txt
+          unzip -l "$APK" | grep 'assets/tce/vendor/vela.global.min.js'
+          cp "$BT/lib/apksigner.jar" "$BT/zipalign" delivery/sdk-tools/
+          if [ -d "$BT/lib64" ]; then cp -r "$BT/lib64/." delivery/sdk-tools/lib64/; fi
+          (cd delivery && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R524-PUBLIC-HOST-ONLY
+          path: delivery/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R524-build-diagnostics
+          path: |
+            build-log.txt
+            app/build/reports/
+          if-no-files-found: ignore
