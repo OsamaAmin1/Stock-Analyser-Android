@@ -40,7 +40,13 @@ jobs:
           node --check app/src/main/assets/tce/adapter.js
       - name: Install Android SDK
         run: |
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools'
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          test -n "$SDK"
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$SDKMANAGER" ]]; then SDKMANAGER="$(find "$SDK/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"; fi
+          test -x "$SDKMANAGER"
+          "$SDKMANAGER" --sdk_root="$SDK" 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools'
+          echo "STA_ANDROID_SDK=$SDK" >> "$GITHUB_ENV"
       - name: Compile and lint
         run: |
           set -o pipefail
@@ -48,7 +54,7 @@ jobs:
       - name: Verify APK
         run: |
           set -euo pipefail
-          BT="$ANDROID_HOME/build-tools/35.0.0"
+          BT="$STA_ANDROID_SDK/build-tools/35.0.0"
           APK=app/build/outputs/apk/debug/app-debug.apk
           mkdir -p delivery/sdk-tools/lib64
           cp "$APK" delivery/Stock_Analyser_R524_Public_Host.apk
