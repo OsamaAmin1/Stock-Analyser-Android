@@ -52,7 +52,7 @@ public final class TradingChartActivity extends Activity {
     private WebResourceResponse response(String mime,byte[] b){return new WebResourceResponse(mime,"UTF-8",200,"OK",Collections.singletonMap("Cache-Control","no-store"),new ByteArrayInputStream(b));}
     private WebResourceResponse blocked(){return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}
     private final class ExportBridge {
-        @JavascriptInterface public void home(){runOnUiThread(()->{if(!closed&&pending==null)finish();});}
+        @JavascriptInterface public void home(){runOnUiThread(()->{if(!closed&&pending==null){startActivity(new Intent(TradingChartActivity.this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));finish();}});}
         @JavascriptInterface public synchronized boolean save(String name,String mime,String content){
             if(closed||pending!=null||name==null||!name.matches("[a-zA-Z0-9._-]{1,180}")||!(name.endsWith(".json")||name.endsWith(".pine"))||!("application/json".equals(mime)||"text/plain".equals(mime))||content==null||content.length()>20_000_000)return false;
             byte[] bytes=content.getBytes(StandardCharsets.UTF_8);if(bytes.length>20_000_000)return false;pending=bytes;
