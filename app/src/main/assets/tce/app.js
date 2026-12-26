@@ -109,7 +109,7 @@ function rememberWorkspaceScript(handle,source){workspaceSources.set(handle.id,s
 function saveWorkspace(){
  if(!workspaceReady||busy||chart.replay?.state?.active)return;
  try{
- const handles=chart.indicators();const indicators=handles.map(h=>{const source=workspaceSources.get(h.id);if(!source)throw Error('Untracked native indicator; existing workspace preserved');const record=library.find(r=>r.source===source);return {libraryId:record?.id||null,source:record?undefined:source,inputs:h.inputValues(),props:h.propValues(),visible:h.visible};});
+ const handles=chart.indicators();const indicators=handles.map(h=>{const source=typeof h.source==='string'?h.source:workspaceSources.get(h.id);if(h.nativeType)return {nativeType:h.nativeType,inputs:h.inputValues(),props:h.propValues(),visible:h.visible};if(!source)throw Error('Untracked native indicator; existing workspace preserved');const record=library.find(r=>r.source===source);return {libraryId:record?.id||null,source:record?undefined:source,inputs:h.inputValues(),props:h.propValues(),visible:h.visible};});
  const drawings=chart.drawings;
  const panels=chart.panes.supported?chart.panes.list().map(p=>({kind:p.kind,heightWeight:p.heightWeight,collapsed:p.collapsed,maximized:p.maximized,members:p.indicators.map(i=>handles.findIndex(h=>h.id===i.id)).filter(i=>i>=0)})):undefined;const state={schema:1,indicators,panels,range:chart.getVisibleRange(),drawings:typeof drawings?.toJSON==='function'?drawings.toJSON():undefined};
  const encoded=JSON.stringify(state);if(encoded!==workspaceLast){localStorage.setItem(workspaceKey(),encoded);workspaceLast=encoded;}
@@ -119,7 +119,7 @@ async function bindWorkspace(){
  try{
  const raw=localStorage.getItem(workspaceKey());
  if(raw){const w=JSON.parse(raw);if(w.schema!==1||!Array.isArray(w.indicators))throw Error('Invalid workspace schema');
- const restored=[];for(const i of w.indicators){const source=i.libraryId?get(i.libraryId)?.source:i.source;if(!source)throw Error('Saved script unavailable');const r=await chart.runIndicator(source);if(!r.ok)throw Error('Saved indicator execution failed');rememberWorkspaceScript(r.handle,source);r.handle.setInputs(i.inputs||{});r.handle.setProps(i.props||{});r.handle.setVisible(i.visible!==false);restored.push(r.handle);}restoreWorkspacePanels(w.panels,restored);
+ const restored=[];for(const i of w.indicators){if(i.nativeType){const h=chart.indicators().find(h=>h.nativeType===i.nativeType&&!restored.includes(h));if(!h)throw Error('Native indicator unavailable: '+i.nativeType);h.setInputs(i.inputs||{});h.setProps(i.props||{});restored.push(h);continue;}const source=i.libraryId?get(i.libraryId)?.source:i.source;if(!source)throw Error('Saved script unavailable');const r=await chart.runIndicator(source);if(!r.ok)throw Error('Saved indicator execution failed');rememberWorkspaceScript(r.handle,source);r.handle.setInputs(i.inputs||{});r.handle.setProps(i.props||{});restored.push(r.handle);}restoreWorkspacePanels(w.panels,restored);restored.forEach((h,i)=>h.setVisible(w.indicators[i].visible!==false));
  if(w.drawings!==undefined){if(typeof chart.drawings?.fromJSON!=='function')throw Error('Native drawing restore unavailable');await chart.drawings.fromJSON(w.drawings);}
  if(w.range)chart.setVisibleRange(w.range);
  workspaceLast=raw;
