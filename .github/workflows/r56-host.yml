@@ -61,6 +61,9 @@ jobs:
           def png(w,color):
               raw=(b'\0'+bytes(color)*w)*w
               return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,w,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b'')
+          # Legacy icon is superseded by the R56 resources; keep a valid slot for any old resource reference.
+          old=res/'drawable/app_icon.png'
+          if old.exists():old.write_bytes(png(192,(10,32,65,255)))
           for density,sz,fg in [('mdpi',48,108),('hdpi',72,162),('xhdpi',96,216),('xxhdpi',144,324),('xxxhdpi',192,432)]:
               p=res/('mipmap-'+density);p.mkdir(exist_ok=True)
               (p/'sta_launcher.png').write_bytes(png(sz,(10,32,65,255)))
@@ -83,7 +86,7 @@ jobs:
       - name: Assemble and lint release host
         run: |
           set -euo pipefail
-          gradle --no-daemon --stacktrace :app:assembleRelease :app:lintRelease 2>&1 | tee build-log.txt
+          gradle --no-daemon --max-workers=2 --stacktrace :app:assembleRelease :app:lintRelease 2>&1 | tee build-log.txt
       - name: Verify host and package tools
         run: |
           set -euo pipefail
