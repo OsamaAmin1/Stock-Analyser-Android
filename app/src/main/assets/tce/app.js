@@ -34,6 +34,27 @@ function assignment(id){return classification.assignments[id]||{groupId:'g7',tag
 function groupPath(id){const g=classification.groups.find(x=>x.id===id);return g?(g.parent?groupPath(g.parent)+' / ':'')+g.name:'Unclassified';}
 function inGroup(id,target){return id===target||!!classification.groups.find(g=>g.id===id&&g.parent&&inGroup(g.parent,target));}
 function classify(id,groupId,tagIds){const next=JSON.parse(JSON.stringify(classification));next.assignments[id]={groupId,tagIds:[...new Set(tagIds)]};saveClassification(next);}
+
+function changeTaxonomy(operation,args){
+ const next=JSON.parse(JSON.stringify(classification));
+ const {id,name,parent=null,target}=args;
+ const clean=()=>{const n=String(name||'').trim();if(!n||n.length>100)throw Error('Name must contain 1–100 characters');return n;};
+ const group=()=>{const g=next.groups.find(x=>x.id===id);if(!g||id==='g7')throw Error('Group unavailable or protected');return g;};
+ const tag=()=>{const t=next.tags.find(x=>x.id===id);if(!t)throw Error('Tag unavailable');return t;};
+ const uniqueGroup=(n,p,except)=>{if(next.groups.some(g=>g.id!==except&&g.parent===p&&g.name.toLowerCase()===n.toLowerCase()))throw Error('Duplicate sibling group');};
+ const uniqueTag=(n,except)=>{if(next.tags.some(t=>t.id!==except&&t.name.toLowerCase()===n.toLowerCase()))throw Error('Duplicate tag');};
+ switch(operation){
+ case 'createGroup':{const n=clean();if(parent==='g7')throw Error('Unclassified cannot have children');uniqueGroup(n,parent);next.groups.push({id:newId(),name:n,parent});break;}
+ case 'renameGroup':{const g=group(),n=clean();uniqueGroup(n,g.parent,id);g.name=n;break;}
+ case 'moveGroup':{const g=group();if(parent==='g7')throw Error('Unclassified cannot have children');uniqueGroup(g.name,parent,id);g.parent=parent;break;}
+ case 'deleteGroup':{group();const removed=new Set([id]);let changed=true;while(changed){changed=false;for(const g of next.groups)if(removed.has(g.parent)&&!removed.has(g.id)){removed.add(g.id);changed=true;}}const dest=target||'g7';if(removed.has(dest)||!next.groups.some(g=>g.id===dest))throw Error('Invalid reassignment group');next.groups=next.groups.filter(g=>!removed.has(g.id));for(const a of Object.values(next.assignments))if(removed.has(a.groupId))a.groupId=dest;break;}
+ case 'createTag':{const n=clean();uniqueTag(n);next.tags.push({id:newId(),name:n});break;}
+ case 'renameTag':{const t=tag(),n=clean();uniqueTag(n,id);t.name=n;break;}
+ case 'mergeTag':case 'deleteTag':{tag();if(operation==='mergeTag'&&(target===id||!next.tags.some(t=>t.id===target)))throw Error('Invalid merge target');for(const a of Object.values(next.assignments))a.tagIds=[...new Set(a.tagIds.flatMap(t=>t!==id?[t]:operation==='mergeTag'?[target]:[]))];next.tags=next.tags.filter(t=>t.id!==id);break;}
+ default:throw Error('Unknown taxonomy operation');
+ }
+ saveClassification(next);
+}
 let library=[],storageOK=true,storageError='',selectedId=null,editorBaseline=F.smoke,editingId=null,formBaseline=null;
 const pineVersion=src=>String(src).match(/^\s*\uFEFF?\s*\/\/@version\s*=\s*([56])\b/)?.[1]||null;
 const now=()=>new Date().toISOString();
