@@ -46,7 +46,7 @@ public final class TradingChartActivity extends Activity {
             @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){if(web==v){web=null;v.destroy();}finish();return true;}
         });
         web.setWebChromeClient(new WebChromeClient(){@Override public boolean onShowFileChooser(WebView w,ValueCallback<Uri[]> cb,FileChooserParams p){if(chooser!=null)chooser.onReceiveValue(null);chooser=cb;try{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,p.getMode()==FileChooserParams.MODE_OPEN_MULTIPLE);startActivityForResult(i,PICK);return true;}catch(Exception e){chooser=null;cb.onReceiveValue(null);return true;}}});
-        String page=getIntent().getStringExtra("entry_page");if(!"editor".equals(page)&&!"library".equals(page))page="chart";
+        String page=getIntent().getStringExtra("entry_page");if(!"editor".equals(page)&&!"library".equals(page)&&!"tester".equals(page))page="chart";
         setContentView(web);web.loadUrl(ORIGIN+"/index.html#"+page);
     }
     private WebResourceResponse response(String mime,byte[] b){return new WebResourceResponse(mime,"UTF-8",200,"OK",Collections.singletonMap("Cache-Control","no-store"),new ByteArrayInputStream(b));}
