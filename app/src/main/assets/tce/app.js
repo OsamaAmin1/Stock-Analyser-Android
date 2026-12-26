@@ -63,18 +63,18 @@ if(F.library){if(F.library.schema!==SCHEMA||!Array.isArray(F.library.scripts))th
 
 
 
-function renderStrategyResult(ctx,script){
+function renderStrategyResult(ctx,script,restored=false,meta=null){
  const root=$('testerResults');root.replaceChildren();
  const st=ctx?.strategy;
  if(!st||typeof st!=='object'){$('testerStatus').textContent='No native strategy summary returned.';return;}
- $('testerStatus').textContent=script+' — '+F.symbol+' · '+bars.length+' candles · execution snapshot; parity not qualified.';
+ $('testerStatus').textContent=script+' — '+F.symbol+' · '+(restored?(meta?.bars??'unknown') : bars.length)+' candles · '+(restored?'saved historical snapshot':'execution snapshot')+'; parity not qualified.';
  const fields={initialCapital:'Initial capital',equity:'Equity',netPnl:'Net profit',openPnl:'Open P&L',grossProfit:'Gross profit',grossLoss:'Gross loss',wins:'Winning trades',losses:'Losing trades',even:'Even trades',maxDrawdown:'Maximum drawdown',maxRunup:'Maximum runup',position:'Position',avgPrice:'Average price',cagr:'CAGR (native units)',sharpe:'Sharpe',sortino:'Sortino',buyHoldPnl:'Buy & hold P&L',buyHoldPct:'Buy & hold (native units)',outperformance:'Outperformance'};
  const fmt=v=>typeof v==='number'&&Number.isFinite(v)?v.toLocaleString(undefined,{maximumFractionDigits:6}):v==null?'—':String(v);
  const table=element('table');for(const [key,label] of Object.entries(fields)){if(!Number.isFinite(st[key]))continue;const row=element('tr');row.append(element('th',label),element('td',fmt(st[key])));table.append(row);}root.append(table);
  const trades=Array.isArray(ctx.trades)?ctx.trades:[];root.append(element('h3','Native trades · '+trades.length));if(!trades.length)root.append(element('p','No trade records returned by engine.'));
  for(const tr of trades){const card=element('div',undefined,'script-card');card.append(element('h3',fmt(tr.id)+' · '+fmt(tr.side)+' · '+(tr.open?'Open':'Closed')));for(const [label,value] of [['Quantity',tr.qty],['Entry price',tr.entry?.price],['Entry time (engine timestamp)',tr.entry?.time],['Exit price',tr.exit?.price],['Exit time (engine timestamp)',tr.exit?.time],['P&L',tr.pnl],['Commission',tr.commission],['Drawdown',tr.maxDrawdown],['Runup',tr.maxRunup]])card.append(element('p',label+': '+fmt(value)));root.append(card);}
- root.append(action('Export native results',()=>download('TCE-strategy-result.json',JSON.stringify({script,symbol:F.symbol,captureSha256:capture.sha256,bars:bars.length,strategy:st,trades,warnings:ctx.warnings||[],qualification:'unverified'},null,2),'application/json')));
- try{localStorage.setItem(workspaceKey()+':result',JSON.stringify({script,ctx:{strategy:st,trades,warnings:ctx.warnings||[]}}));}catch(e){note('RESULT_SAVE_ERROR',{error:String(e)});} note('STRATEGY_RESULT_RETURNED',{script,fields:Object.keys(st),tradeCount:trades.length});
+ root.append(action('Export native results',()=>download('TCE-strategy-result.json',JSON.stringify({script,symbol:F.symbol,captureSha256:restored?meta?.captureSha256??null:capture.sha256,bars:restored?meta?.bars??null:bars.length,strategy:st,trades,warnings:ctx.warnings||[],qualification:'unverified'},null,2),'application/json')));
+ if(!restored)try{localStorage.setItem(workspaceKey()+':result',JSON.stringify({script,meta:{bars:bars.length,captureSha256:capture.sha256},ctx:{strategy:st,trades,warnings:ctx.warnings||[]}}));}catch(e){note('RESULT_SAVE_ERROR',{error:String(e)});} note('STRATEGY_RESULT_RETURNED',{script,fields:Object.keys(st),tradeCount:trades.length});
 }
 
 function bindReplay(){
@@ -109,9 +109,9 @@ function rememberWorkspaceScript(handle,source){workspaceSources.set(handle.id,s
 function saveWorkspace(){
  if(!workspaceReady||busy||chart.replay?.state?.active)return;
  try{
- const indicators=chart.indicators().map(h=>{const source=workspaceSources.get(h.id);if(!source)throw Error('Untracked native indicator; existing workspace preserved');const record=library.find(r=>r.source===source);return {libraryId:record?.id||null,source:record?undefined:source,inputs:h.inputValues(),props:h.propValues()};});
+ const handles=chart.indicators();const indicators=handles.map(h=>{const source=workspaceSources.get(h.id);if(!source)throw Error('Untracked native indicator; existing workspace preserved');const record=library.find(r=>r.source===source);return {libraryId:record?.id||null,source:record?undefined:source,inputs:h.inputValues(),props:h.propValues(),visible:h.visible};});
  const drawings=chart.drawings;
- const state={schema:1,indicators,range:chart.getVisibleRange(),drawings:typeof drawings?.toJSON==='function'?drawings.toJSON():undefined};
+ const panels=chart.panes.supported?chart.panes.list().map(p=>({kind:p.kind,heightWeight:p.heightWeight,collapsed:p.collapsed,maximized:p.maximized,members:p.indicators.map(i=>handles.findIndex(h=>h.id===i.id)).filter(i=>i>=0)})):undefined;const state={schema:1,indicators,panels,range:chart.getVisibleRange(),drawings:typeof drawings?.toJSON==='function'?drawings.toJSON():undefined};
  const encoded=JSON.stringify(state);if(encoded!==workspaceLast){localStorage.setItem(workspaceKey(),encoded);workspaceLast=encoded;}
  }catch(e){if(workspaceLast!=='error:'+String(e)){workspaceLast='error:'+String(e);note('WORKSPACE_SAVE_ERROR',{error:String(e)});}}
 }
@@ -119,16 +119,36 @@ async function bindWorkspace(){
  try{
  const raw=localStorage.getItem(workspaceKey());
  if(raw){const w=JSON.parse(raw);if(w.schema!==1||!Array.isArray(w.indicators))throw Error('Invalid workspace schema');
- for(const i of w.indicators){const source=i.libraryId?get(i.libraryId)?.source:i.source;if(!source)throw Error('Saved script unavailable');const r=await chart.runIndicator(source);if(!r.ok)throw Error('Saved indicator execution failed');rememberWorkspaceScript(r.handle,source);r.handle.setInputs(i.inputs||{});r.handle.setProps(i.props||{});}
+ const restored=[];for(const i of w.indicators){const source=i.libraryId?get(i.libraryId)?.source:i.source;if(!source)throw Error('Saved script unavailable');const r=await chart.runIndicator(source);if(!r.ok)throw Error('Saved indicator execution failed');rememberWorkspaceScript(r.handle,source);r.handle.setInputs(i.inputs||{});r.handle.setProps(i.props||{});r.handle.setVisible(i.visible!==false);restored.push(r.handle);}restoreWorkspacePanels(w.panels,restored);
  if(w.drawings!==undefined){if(typeof chart.drawings?.fromJSON!=='function')throw Error('Native drawing restore unavailable');await chart.drawings.fromJSON(w.drawings);}
  if(w.range)chart.setVisibleRange(w.range);
  workspaceLast=raw;
  }
- workspaceReady=true;
+ try{const saved=JSON.parse(localStorage.getItem(workspaceKey()+':result')||'null');if(saved?.ctx?.strategy){renderStrategyResult(saved.ctx,saved.script,true,saved.meta);}}catch(e){note('RESULT_RESTORE_ERROR',{error:String(e)});} workspaceReady=true;
  workspaceTimer=setInterval(saveWorkspace,2000);
  window.addEventListener('pagehide',saveWorkspace);
  document.addEventListener('visibilitychange',()=>{if(document.hidden)saveWorkspace();});
  }catch(e){note('WORKSPACE_RESTORE_ERROR',{error:String(e)});}
 }
 
+
+function restoreWorkspacePanels(saved,handles){
+ if(!Array.isArray(saved)||!chart.panes.supported)return;
+ const p=chart.panes, mapped=[];
+ for(const group of saved){
+ const members=group.members.map(i=>handles[i]).filter(Boolean);
+ let id='price';
+ if(group.kind!=='price'){
+ if(!members.length)continue;
+ p.moveIndicator(members[0].id,{newPane:true});
+ id=p.list().find(x=>x.indicators.some(i=>i.id===members[0].id))?.id;
+ if(!id||id==='price')throw Error('Native pane creation failed');
+ }
+ for(const h of members.slice(group.kind==='price'?0:1))p.moveIndicator(h.id,id==='price'?'price':{pane:id});
+ mapped.push({id,group});
+ }
+ for(let i=1;i<mapped.length;i++){const id=mapped[i].id;for(let n=0;n<mapped.length;n++){const pos=p.list().findIndex(x=>x.id===id);if(pos<=i)break;p.move(id,'up');}}
+ for(const {id,group} of mapped){if(Number.isFinite(group.heightWeight)&&group.heightWeight>0)p.setHeightWeight(id,group.heightWeight);p.collapse(id,!!group.collapsed);}
+ const max=mapped.find(x=>x.group.maximized);if(max)p.maximize(max.id);
+}
 })().catch(e=>{document.getElementById('chartEmpty').textContent='Local workspace unavailable: '+String(e);});
