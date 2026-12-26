@@ -1,0 +1,87 @@
+name: Build R53 integrated candidate host
+on:
+  push:
+    branches: [development/r525]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: actions/download-artifact@v4
+        with:
+          name: R524-offline-vendor-pinned
+          run-id: 51853520206
+          github-token: ${{ github.token }}
+          path: offline-vendor
+      - name: Verify vendor and workspace assets
+        run: |
+          cd offline-vendor
+          sha256sum -c SHA256SUMS.txt
+          cp -r vendor licenses ../app/src/main/assets/tce/
+          cd ..
+          node --check app/src/main/assets/tce/app.js
+          node --check app/src/main/assets/tce/adapter.js
+          python - <<'PY'
+          import json, pathlib, re
+          p=pathlib.Path('app/src/main/assets/tce')
+          s=(p/'app.js').read_text()
+          h=(p/'index.html').read_text()
+          ids=re.findall(r'id="([^"]+)"',h)
+          assert len(ids)==len(set(ids)), 'Duplicate DOM IDs'
+          assert set(re.findall(r"\$\('([^']+)'\)",s))<=set(ids), 'Missing DOM IDs'
+          b=json.loads((p/'builtins.json').read_text())
+          scripts=b['library']['scripts']
+          assert len(scripts)==63 and len({x['id'] for x in scripts})==63
+          assert all(re.match(r'^\s*//\s*@version\s*=\s*[56]',x['source']) for x in scripts)
+          print('Static asset checks passed')
+          PY
+      - name: Android SDK
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools'
+          echo "STA_ANDROID_SDK=$SDK" >> "$GITHUB_ENV"
+      - name: Assemble and lint
+        run: |
+          set -o pipefail
+          gradle --no-daemon --stacktrace :app:assembleDebug :app:lintDebug 2>&1 | tee build-log.txt
+      - name: Verify host
+        run: |
+          set -euo pipefail
+          BT="$STA_ANDROID_SDK/build-tools/35.0.0"
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          mkdir -p delivery/sdk-tools/lib64
+          cp "$APK" delivery/Stock_Analyser_R53_Public_Host.apk
+          "$BT/apksigner" verify --verbose "$APK"
+          "$BT/zipalign" -c -P 16 4 "$APK"
+          "$BT/aapt2" dump badging "$APK" > delivery/package.txt
+          unzip -l "$APK" > delivery/entries.txt
+          grep 'assets/tce/vendor/vela.global.min.js' delivery/entries.txt
+          grep 'assets/tce/vendor/vela-pinets.global.min.js' delivery/entries.txt
+          cp "$BT/lib/apksigner.jar" "$BT/zipalign" delivery/sdk-tools/
+          if [ -d "$BT/lib64" ]; then cp -r "$BT/lib64/." delivery/sdk-tools/lib64/; fi
+          (cd delivery && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R53-PUBLIC-HOST-ONLY
+          path: delivery/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R53-build-diagnostics
+          path: |
+            build-log.txt
+            app/build/reports/
