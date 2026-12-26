@@ -115,7 +115,7 @@ function saveWorkspace(){
  try{
  const handles=chart.indicators();const indicators=handles.map(h=>{const source=typeof h.source==='string'?h.source:workspaceSources.get(h.id);if(h.nativeType)return {nativeType:h.nativeType,inputs:h.inputValues(),props:h.propValues(),visible:h.visible};if(!source)throw Error('Untracked native indicator; existing workspace preserved');const record=library.find(r=>r.source===source);return {libraryId:record?.id||null,source:source,inputs:h.inputValues(),props:h.propValues(),visible:h.visible};});
  const drawings=chart.drawings;
- const panels=chart.panes.supported?chart.panes.list().map(p=>({kind:p.kind,heightWeight:p.heightWeight,collapsed:p.collapsed,maximized:p.maximized,members:p.indicators.map(i=>handles.findIndex(h=>h.id===i.id)).filter(i=>i>=0)})):undefined;const state={schema:1,indicators,panels,range:chart.getVisibleRange(),drawings:typeof drawings?.toJSON==='function'?drawings.toJSON():undefined};
+ const panels=chart.panes.supported?chart.panes.list().map(p=>({id:p.id,kind:p.kind,heightWeight:p.heightWeight,collapsed:p.collapsed,maximized:p.maximized,members:p.indicators.map(i=>handles.findIndex(h=>h.id===i.id)).filter(i=>i>=0)})):undefined;const state={schema:1,indicators,panels,range:chart.getVisibleRange(),drawings:typeof drawings?.toJSON==='function'?drawings.toJSON():undefined};
  const encoded=JSON.stringify(state);if(encoded!==workspaceLast){localStorage.setItem(workspaceKey(),encoded);workspaceLast=encoded;}
  }catch(e){if(workspaceLast!=='error:'+String(e)){workspaceLast='error:'+String(e);note('WORKSPACE_SAVE_ERROR',{error:String(e)});}}
 }
@@ -123,8 +123,8 @@ async function bindWorkspace(){
  try{
  const raw=localStorage.getItem(workspaceKey());
  if(raw){const w=JSON.parse(raw);if(w.schema!==1||!Array.isArray(w.indicators))throw Error('Invalid workspace schema');
- const restored=[];for(const i of w.indicators){if(i.nativeType){const h=chart.indicators().find(h=>h.nativeType===i.nativeType&&!restored.includes(h));if(!h)throw Error('Native indicator unavailable: '+i.nativeType);h.setInputs(i.inputs||{});h.setProps(i.props||{});restored.push(h);continue;}const source=i.source||(i.libraryId?get(i.libraryId)?.source:null);if(!source)throw Error('Saved script unavailable');const r=await chart.runIndicator(source);if(!r.ok)throw Error('Saved indicator execution failed');rememberWorkspaceScript(r.handle,source);r.handle.setInputs(i.inputs||{});r.handle.setProps(i.props||{});restored.push(r.handle);}restoreWorkspacePanels(w.panels,restored);restored.forEach((h,i)=>h.setVisible(w.indicators[i].visible!==false));
- if(w.drawings!==undefined){if(typeof chart.drawings?.fromJSON!=='function')throw Error('Native drawing restore unavailable');await chart.drawings.fromJSON(w.drawings);}
+ const restored=[];for(const i of w.indicators){if(i.nativeType){const h=chart.indicators().find(h=>h.nativeType===i.nativeType&&!restored.includes(h));if(!h)throw Error('Native indicator unavailable: '+i.nativeType);h.setInputs(i.inputs||{});h.setProps(i.props||{});restored.push(h);continue;}const source=i.source||(i.libraryId?get(i.libraryId)?.source:null);if(!source)throw Error('Saved script unavailable');const r=await chart.runIndicator(source);if(!r.ok)throw Error('Saved indicator execution failed');rememberWorkspaceScript(r.handle,source);r.handle.setInputs(i.inputs||{});r.handle.setProps(i.props||{});restored.push(r.handle);}const paneMap=restoreWorkspacePanels(w.panels,restored);restored.forEach((h,i)=>h.setVisible(w.indicators[i].visible!==false));
+ if(w.drawings!==undefined){if(typeof chart.drawings?.fromJSON!=='function')throw Error('Native drawing restore unavailable');const remap=value=>Array.isArray(value)?value.map(remap):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).map(([k,v])=>[k,k==='paneId'&&typeof v==='string'?(paneMap.get(v)||v):remap(v)])):value;await chart.drawings.fromJSON(remap(w.drawings));}
  if(w.range)chart.setVisibleRange(w.range);
  workspaceLast=raw;
  }
@@ -137,7 +137,7 @@ async function bindWorkspace(){
 
 
 function restoreWorkspacePanels(saved,handles){
- if(!Array.isArray(saved)||!chart.panes.supported)return;
+ const paneMap=new Map([['price','price']]);if(!Array.isArray(saved)||!chart.panes.supported)return paneMap;
  const p=chart.panes, mapped=[];
  for(const group of saved){
  const members=group.members.map(i=>handles[i]).filter(Boolean);
@@ -149,10 +149,10 @@ function restoreWorkspacePanels(saved,handles){
  if(!id||id==='price')throw Error('Native pane creation failed');
  }
  for(const h of members.slice(group.kind==='price'?0:1))p.moveIndicator(h.id,id==='price'?'price':{pane:id});
- mapped.push({id,group});
+ mapped.push({id,group});if(group.id)paneMap.set(group.id,id);
  }
  for(let i=1;i<mapped.length;i++){const id=mapped[i].id;for(let n=0;n<mapped.length;n++){const pos=p.list().findIndex(x=>x.id===id);if(pos<=i)break;p.move(id,'up');}}
  for(const {id,group} of mapped){if(Number.isFinite(group.heightWeight)&&group.heightWeight>0)p.setHeightWeight(id,group.heightWeight);p.collapse(id,!!group.collapsed);}
- const max=mapped.find(x=>x.group.maximized);if(max)p.maximize(max.id);
+ const max=mapped.find(x=>x.group.maximized);if(max)p.maximize(max.id);return paneMap;
 }
 })().catch(e=>{document.getElementById('chartEmpty').textContent='Local workspace unavailable: '+String(e);});
