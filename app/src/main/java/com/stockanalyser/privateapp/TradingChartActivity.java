@@ -37,7 +37,7 @@ public final class TradingChartActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
             @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
                 Uri u=r.getUrl();try{
-                    if(!"https".equals(u.getScheme())||!"sta-tce.invalid".equals(u.getHost())||u.getPort()!=-1||u.getUserInfo()!=null||u.getQuery()!=null||u.getFragment()!=null||!"GET".equals(r.getMethod()))return blocked();
+                    if(!"https".equals(u.getScheme())||!"sta-tce.invalid".equals(u.getHost())||u.getPort()!=-1||u.getUserInfo()!=null||u.getQuery()!=null|| (u.getFragment()!=null&&(!"/index.html".equals(u.getEncodedPath())||!Arrays.asList("chart","editor","library","tester").contains(u.getFragment())))||!"GET".equals(r.getMethod()))return blocked();
                     String p=u.getEncodedPath();if("/capture.json".equals(p))return response("application/json",payload);
                     if(!ASSETS.contains(p))return blocked();
                     return response(p.endsWith(".html")?"text/html":p.endsWith(".json")?"application/json":"application/javascript",asset("tce"+p));
