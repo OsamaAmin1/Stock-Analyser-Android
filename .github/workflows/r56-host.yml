@@ -1,0 +1,123 @@
+name: Build R56 public host only
+on:
+  push:
+    branches: [development/r56-host]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: actions/download-artifact@v4
+        with:
+          name: R524-offline-vendor-pinned
+          run-id: 51853520206
+          github-token: ${{ github.token }}
+          path: offline-vendor
+      - name: Verify pinned vendor and patch public host only
+        run: |
+          set -euo pipefail
+          (cd offline-vendor && sha256sum -c SHA256SUMS.txt)
+          cp -r offline-vendor/vendor offline-vendor/licenses app/src/main/assets/tce/
+          python - <<'PY'
+          import hashlib, pathlib, struct, zlib
+          root=pathlib.Path('app')
+          java=root/'src/main/java/com/stockanalyser/privateapp'
+          def gitsha(b): return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          def edit(path, expected, pairs):
+              data=path.read_bytes()
+              assert gitsha(data)==expected, str(path)+' baseline mismatch'
+              s=data.decode()
+              for a,b in pairs:
+                  assert s.count(a)==1, (path,a)
+                  s=s.replace(a,b)
+              path.write_text(s)
+          edit(java/'MainActivity.java','f7124040419115b7e12ad147148adfe351b252d2',[
+              ('if(workspaceOpen||screen<2||screen>13)return;if(activeHash.isEmpty())','if(workspaceOpen||screen<2||screen>13)return;if((screen==12||screen==13)&&activeHash.isEmpty()){try{workspaceOpen=true;startActivity(new Intent(this,TradingChartActivity.class).putExtra("entry_page",screen==12?"editor":"library"));}catch(Exception e){workspaceOpen=false;Toast.makeText(this,"Script workspace unavailable",Toast.LENGTH_LONG).show();}return;}if(activeHash.isEmpty())')])
+          edit(java/'TradingChartActivity.java','9c60e9d668746b5c01fa209b37380a9d650391a7',[
+              ('String hash=getIntent().getStringExtra("capture_hash"), symbol=getIntent().getStringExtra("symbol");\n            JSONObject registry=', 'String hash=getIntent().getStringExtra("capture_hash"), symbol=getIntent().getStringExtra("symbol");\n            String requestedPage=getIntent().getStringExtra("entry_page");\n            boolean independent=("editor".equals(requestedPage)||"library".equals(requestedPage));\n            if(independent&&(hash==null||hash.isEmpty())){\n                payload=new JSONObject().put("schema","AT-STA-TCE-NO-CAPTURE-V1").put("available",false).toString().getBytes(StandardCharsets.UTF_8);\n            }else{\n            JSONObject registry='),
+              ('.put("groups",x.getJSONArray("groups")).toString()', '.put("groups",x.getJSONArray("groups")).put("financial_capture",x.optJSONObject("financial_capture")).toString()'),
+              ('            for(String v:ASSETS)', '            }\n            for(String v:ASSETS)')])
+          edit(root/'src/main/AndroidManifest.xml','a113b87615b85c19961f512b77abfdd5a5f6e6a4',[
+              ('android:label="Stock Analyser R52.4" android:icon="@drawable/app_icon"','android:label="Stock Analyser" android:icon="@mipmap/sta_launcher" android:roundIcon="@mipmap/sta_launcher"')])
+          edit(root/'build.gradle','9091f8da78a5238f8945ba03e009b6656f614b66',[
+              ("versionCode 58; versionName '0.52.4-offline-candidate'","versionCode 59; versionName '0.56.0-test'")])
+          res=root/'src/main/res'
+          def chunk(t,b): return struct.pack('>I',len(b))+t+b+struct.pack('>I',zlib.crc32(t+b)&0xffffffff)
+          def png(w,color):
+              raw=(b'\0'+bytes(color)*w)*w
+              return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,w,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b'')
+          for density,sz,fg in [('mdpi',48,108),('hdpi',72,162),('xhdpi',96,216),('xxhdpi',144,324),('xxxhdpi',192,432)]:
+              p=res/('mipmap-'+density);p.mkdir(exist_ok=True)
+              (p/'sta_launcher.png').write_bytes(png(sz,(10,32,65,255)))
+              (p/'sta_launcher_foreground.png').write_bytes(png(fg,(20,64,110,255)))
+          p=res/'mipmap-anydpi-v26';p.mkdir(exist_ok=True)
+          (p/'sta_launcher.xml').write_text('<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@color/sta_launcher_background"/><foreground android:drawable="@mipmap/sta_launcher_foreground"/></adaptive-icon>\n')
+          p=res/'values';p.mkdir(exist_ok=True)
+          (p/'sta_launcher_colors.xml').write_text('<resources><color name="sta_launcher_background">#E8F2F8</color></resources>\n')
+          assert not (root/'src/main/assets/private-engine.zip').exists()
+          print('R54.4 baseline hashes matched. Public native patch and icon slots prepared.')
+          PY
+          node --check app/src/main/assets/tce/app.js
+          node --check app/src/main/assets/tce/adapter.js
+      - name: Android SDK
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools'
+          echo "STA_ANDROID_SDK=$SDK" >> "$GITHUB_ENV"
+      - name: Assemble and lint release host
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --stacktrace :app:assembleRelease :app:lintRelease 2>&1 | tee build-log.txt
+      - name: Verify host and package tools
+        run: |
+          set -euo pipefail
+          BT="$STA_ANDROID_SDK/build-tools/35.0.0"
+          APK=$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
+          test -n "$APK"
+          mkdir -p delivery/sdk-tools/lib64
+          "$BT/zipalign" -P 16 -f 4 "$APK" /tmp/r56-aligned.apk
+          keytool -genkeypair -alias ephemeral-host -keystore /tmp/r56-host.p12 -storetype PKCS12 -storepass ephemeral-host-test -keypass ephemeral-host-test -keyalg RSA -keysize 2048 -validity 30 -dname 'CN=Ephemeral public host only'
+          "$BT/apksigner" sign --ks /tmp/r56-host.p12 --ks-pass pass:ephemeral-host-test --ks-key-alias ephemeral-host --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --out delivery/Stock_Analyser_R56_Public_Host.apk /tmp/r56-aligned.apk
+          HOST=delivery/Stock_Analyser_R56_Public_Host.apk
+          "$BT/apksigner" verify --verbose "$HOST"
+          "$BT/zipalign" -c -P 16 4 "$HOST"
+          "$BT/aapt2" dump badging "$HOST" > delivery/package.txt
+          "$BT/aapt2" dump resources "$HOST" > delivery/resources.txt
+          unzip -l "$HOST" > delivery/entries.txt
+          grep "versionCode='59' versionName='0.56.0-test'" delivery/package.txt
+          if grep -q 'application-debuggable' delivery/package.txt; then exit 1; fi
+          if grep -q 'assets/private-engine' delivery/entries.txt; then exit 1; fi
+          grep 'assets/tce/vendor/vela.global.min.js' delivery/entries.txt
+          grep 'assets/tce/vendor/vela-pinets.global.min.js' delivery/entries.txt
+          cp "$BT/lib/apksigner.jar" "$BT/zipalign" "$BT/aapt2" delivery/sdk-tools/
+          if [ -d "$BT/lib64" ]; then cp -r "$BT/lib64/." delivery/sdk-tools/lib64/; fi
+          (cd delivery && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R56-PUBLIC-HOST-ONLY
+          path: delivery/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R56-build-diagnostics
+          path: |
+            build-log.txt
+            app/build/reports/lint-results-release.*
+          if-no-files-found: warn
